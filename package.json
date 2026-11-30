@@ -1,0 +1,28 @@
+{
+  "name": "navhub",
+  "version": "1.0.0",
+  "description": "NavHub — 前后端一体的个人导航网站(Node.js + Express + MongoDB + Vue 3)",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "dev": "node --watch server/index.js",
+    "start": "node server/index.js",
+    "seed": "node scripts/seed.js",
+    "build": "cd web && npm run build",
+    "web:dev": "cd web && npm run dev",
+    "setup": "npm install && npm run build"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cheerio": "^1.0.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^5.3.0",
+    "iconv-lite": "^0.6.3",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.9.5"
+  }
+}

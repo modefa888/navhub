@@ -1,0 +1,174 @@
+<script setup>
+import { reactive, computed } from 'vue';
+import { store } from '../store.js';
+import { api } from '../api.js';
+import AdHtmlBox from './AdHtmlBox.vue';
+import { useAdClose } from '../composables/useAdClose.js';
+
+const props = defineProps({
+  position: { type: String, required: true }, // banner | inline | sidebar | footer | detail
+  afterCat: { type: String, default: '' },    // 仅 inline 用:显示在该分类区块之后
+  override: { type: Array, default: null },   // 预览模式:直接传入广告数据,忽略 store 与搜索状态
+  keepOnSearch: { type: Boolean, default: false }, // 兼容旧调用(广告位已不再随搜索隐藏)
+});
+
+// 当前位置的广告列表;override 优先(管理后台实时预览用)
+// inline:显示指定了本分类的广告;未指定分类或分类已被删除的旧数据,回退到第一个分类之后
+const list = computed(() => {
+  if (props.override) return props.override.filter((a) => a.type !== 'card');
+  // 模拟卡片广告由 CategorySection 渲染进网站网格,不占用独立广告位
+  const ads = store.ads.filter((a) => a.position === props.position && a.type !== 'card');
+  if (props.position !== 'inline') return ads;
+  const firstCat = store.categories[0]?._id || '';
+  return ads.filter((a) => {
+    const target = (a.afterCategory && store.categories.some((c) => c._id === a.afterCategory))
+      ? a.afterCategory
+      : firstCat;
+    return target === props.afterCat;
+  });
+});
+
+// 图片加载失败自动隐藏该条
+const imgBroken = reactive({});
+
+// 关闭按钮 / 1 小时失效逻辑由共享模块提供
+const { isClosed, closeAd } = useAdClose(computed(() => props.override));
+
+// 内容为空(如图片加载失败)时不留空壳
+function adVisible(ad) {
+  if (isClosed(ad)) return false;
+  if (ad.type === 'image') return !!ad.imageUrl && !imgBroken[ad._id];
+  if (ad.type === 'text') return !!ad.title;
+  return ad.type === 'html';
+}
+// 全部广告被关闭/内容为空时,整个广告位不渲染,避免留下空白间距
+const visibleList = computed(() => list.value.filter(adVisible));
+
+// 点击计数(fire-and-forget,不阻塞跳转)
+function trackClick(ad) {
+  api.adClick(ad._id).catch(() => {});
+}
+</script>
+
+<template>
+  <!-- 广告位不再随搜索隐藏:输入关键词筛选站内结果时同样展示广告 -->
+  <div v-if="visibleList.length" class="ad-zone" :class="'adp-' + position">
+    <template v-for="ad in visibleList" :key="ad._id">
+      <div class="ad-item-wrap" :class="{ 'has-close': ad.closable }">
+        <!-- 图片 Banner -->
+        <a
+          v-if="ad.type === 'image' && ad.imageUrl && !imgBroken[ad._id]"
+          class="ad-item ad-img" :href="ad.linkUrl || null"
+          target="_blank" rel="noopener sponsored" :title="ad.title || ad.name"
+          @click="trackClick(ad)"
+        >
+          <img :src="ad.imageUrl" :alt="ad.title || ad.name" loading="lazy" @error="imgBroken[ad._id] = true" />
+          <span class="ad-tag">广告</span>
+        </a>
+
+        <!-- 文字/链接卡片 -->
+        <a
+          v-else-if="ad.type === 'text' && ad.title"
+          class="ad-item ad-text" :href="ad.linkUrl || null"
+          target="_blank" rel="noopener sponsored" :title="ad.title"
+          @click="trackClick(ad)"
+        >
+          <span class="ad-ico">📢</span>
+          <span class="ad-body">
+            <b>{{ ad.title }}</b>
+            <i v-if="ad.description">{{ ad.description }}</i>
+          </span>
+          <span class="ad-go">→</span>
+          <span class="ad-tag">广告</span>
+        </a>
+
+        <!-- 自定义 HTML/JS 代码 -->
+        <div v-else-if="ad.type === 'html'" class="ad-item ad-html-wrap">
+          <AdHtmlBox :code="ad.html" />
+          <span class="ad-tag">广告</span>
+        </div>
+
+        <!-- 可关闭广告:右上角关闭图标 -->
+        <button
+          v-if="ad.closable"
+          type="button"
+          class="ad-close"
+          title="关闭广告"
+          :aria-label="'关闭广告：' + (ad.title || ad.name)"
+          @click="closeAd(ad)"
+        >×</button>
+      </div>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.ad-zone { display: flex; flex-direction: column; gap: 10px; }
+/* 与首页区块节奏保持一致 */
+.ad-zone.adp-banner, .ad-zone.adp-inline { margin-bottom: 34px; }
+.ad-zone.adp-footer { margin: 0 0 16px; }
+.ad-zone.adp-sidebar { margin-top: 14px; }
+.ad-zone.adp-detail { margin: 10px 0 12px; }
+
+.ad-item { position: relative; display: block; }
+
+/* 可关闭广告:右上角关闭图标 */
+.ad-item-wrap { position: relative; }
+.ad-item-wrap.has-close .ad-text { padding-right: 40px; }
+.ad-close {
+  position: absolute; top: 7px; right: 7px; z-index: 2;
+  width: 22px; height: 22px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  border: 1px solid var(--border); border-radius: 50%;
+  background: color-mix(in srgb, var(--panel-solid) 82%, transparent);
+  color: var(--text-soft); font-size: 16px; line-height: 1; cursor: pointer;
+  /* 默认隐藏,鼠标划过广告或键盘聚焦时才出现 */
+  opacity: 0;
+  transition: opacity 0.15s, color 0.15s, background 0.15s, border-color 0.15s;
+}
+.ad-item-wrap:hover .ad-close,
+.ad-close:focus-visible { opacity: 1; }
+.ad-close:hover { color: var(--text); background: var(--panel-solid); border-color: var(--accent); }
+/* 触屏没有 hover:常显,否则用户找不到关闭入口 */
+@media (hover: none) {
+  .ad-close { opacity: 1; }
+}
+
+/* 图片 Banner:宽度撑满,圆角卡片 */
+.ad-img img {
+  display: block; width: 100%; height: auto;
+  border-radius: 14px; border: 1px solid var(--border);
+  background: var(--card);
+}
+
+/* 文字卡片:横向一行 */
+.ad-text {
+  display: flex; align-items: center; gap: 12px;
+  padding: 13px 16px;
+  border: 1px solid var(--border); border-radius: 14px;
+  background: var(--card); color: var(--text);
+  text-decoration: none; transition: border-color 0.15s, transform 0.15s;
+}
+.ad-text:hover { border-color: var(--accent); transform: translateY(-1px); }
+.ad-ico { font-size: 20px; flex: none; }
+.ad-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ad-body b { font-size: 14px; }
+.ad-body i { font-style: normal; font-size: 12.5px; color: var(--text-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ad-go { flex: none; color: var(--text-soft); font-size: 15px; }
+
+/* html 广告:容器不设框,由广告代码自带样式 */
+.ad-html-wrap { min-height: 0; }
+
+/* 「广告」角标:左下角小字,不喧宾夺主 */
+.ad-tag {
+  position: absolute; left: 8px; bottom: 8px; z-index: 1;
+  font-size: 10px; line-height: 1; color: var(--text-soft);
+  background: color-mix(in srgb, var(--panel-solid) 78%, transparent);
+  border: 1px solid var(--border); border-radius: 5px;
+  padding: 3px 5px; pointer-events: none;
+}
+.ad-html-wrap .ad-tag { position: static; display: inline-block; margin-top: 4px; }
+
+/* 侧栏位窄容器里的文字卡片收窄内边距 */
+.sidebar .ad-text { padding: 11px 13px; }
+</style>

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="136" viewBox="0 0 480 136">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#0ea5e9"/>
+      <stop offset="1" stop-color="#7c3aed"/>
+    </linearGradient>
+  </defs>
+  <rect width="480" height="136" rx="14" fill="url(#g)"/>
+  <circle cx="432" cy="18" r="54" fill="rgba(255,255,255,0.10)"/>
+  <text x="26" y="64" fill="#fff" font-family="sans-serif" font-size="26" font-weight="700">纯图片广告 Demo</text>
+  <text x="26" y="98" fill="rgba(255,255,255,0.85)" font-family="sans-serif" font-size="15">图片铺满卡片 · 无标题描述</text>
+</svg>

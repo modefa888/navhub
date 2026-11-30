@@ -1,0 +1,18 @@
+# 依赖与构建产物
+node_modules/
+web/dist/
+.env
+*.log
+.DS_Store
+
+# 运行时上传的用户截图
+server/uploads/
+
+# 本地工具 / 调试产物(Playwright 快照等)
+.playwright/
+.playwright-cli/
+.workbuddy/
+.zcode/
+ads.yaml
+after-login.yaml
+settings.yaml

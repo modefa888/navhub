@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="140">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="0">
+<stop offset="0" stop-color="#6366f1"/><stop offset="0.55" stop-color="#8b5cf6"/><stop offset="1" stop-color="#d946ef"/>
+</linearGradient></defs>
+<rect width="1200" height="140" fill="url(#g)"/>
+<circle cx="1090" cy="24" r="72" fill="rgba(255,255,255,0.10)"/>
+<circle cx="1160" cy="118" r="46" fill="rgba(255,255,255,0.10)"/>
+<text x="84" y="62" font-size="34" font-weight="bold" fill="#fff" font-family="sans-serif">云服务器新用户专享</text>
+<text x="84" y="106" font-size="22" fill="rgba(255,255,255,0.88)" font-family="sans-serif">2核2G 低至 3 折/年 · 新老同享 · 30 天无理由退款</text>
+<rect x="952" y="46" width="176" height="50" rx="25" fill="rgba(255,255,255,0.94)"/>
+<text x="1040" y="80" font-size="23" font-weight="bold" fill="#7c3aed" text-anchor="middle" font-family="sans-serif">立即抢购</text>
+</svg>

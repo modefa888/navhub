@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="560">
+<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#f97316"/><stop offset="1" stop-color="#ec4899"/>
+</linearGradient></defs>
+<rect width="400" height="560" fill="url(#s)"/>
+<circle cx="56" cy="508" r="92" fill="rgba(255,255,255,0.12)"/>
+<circle cx="366" cy="72" r="58" fill="rgba(255,255,255,0.10)"/>
+<text x="200" y="148" font-size="46" font-weight="bold" fill="#fff" text-anchor="middle" font-family="sans-serif">AI 精选榜</text>
+<text x="200" y="208" font-size="24" fill="rgba(255,255,255,0.92)" text-anchor="middle" font-family="sans-serif">本周 TOP 10 热门工具</text>
+<rect x="106" y="256" width="188" height="48" rx="24" fill="rgba(255,255,255,0.94)"/>
+<text x="200" y="289" font-size="21" font-weight="bold" fill="#be185d" text-anchor="middle" font-family="sans-serif">免费查看</text>
+<text x="200" y="382" font-size="18" fill="rgba(255,255,255,0.8)" text-anchor="middle" font-family="sans-serif">每日更新 · 编辑精选</text>
+<text x="200" y="416" font-size="15" fill="rgba(255,255,255,0.6)" text-anchor="middle" font-family="sans-serif">navhub.demo/sponsored</text>
+</svg>
