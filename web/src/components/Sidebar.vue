@@ -1,7 +1,35 @@
 <script setup>
-import { store, showToast } from '../store.js';
+import { computed } from 'vue';
+import { store, homeSections, showToast } from '../store.js';
 import { api } from '../api.js';
 import AdZone from './AdZone.vue';
+
+// 侧栏与首页区块顺序一致:网站分类 + APP 分类 混排
+const items = computed(() =>
+  homeSections.value.map((s) =>
+    s.type === 'cat'
+      ? {
+          key: `cat:${s.cat._id}`,
+          jumpId: s.cat._id,
+          icon: s.cat.icon,
+          img: '',
+          name: s.cat.name,
+          count: s.cat.siteCount || 0,
+          cat: s.cat,
+          isApp: false,
+        }
+      : {
+          key: `appcat:${s.name}`,
+          jumpId: `appcat:${s.name}`,
+          icon: s.meta.emoji || '📱',
+          img: s.meta.icon || '',
+          name: s.name,
+          count: store.apps.filter((a) => (a.category || 'APP 推荐') === s.name).length,
+          cat: null,
+          isApp: true,
+        }
+  )
+);
 
 function jump(id) {
   store.activeCategoryId = id;
@@ -9,15 +37,10 @@ function jump(id) {
   el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-// 我的收藏:有区块则滚动定位;否则提示怎么收藏
+// 我的收藏:滚动到收藏区块(空收藏时区块本身有「＋ 添加网站」入口)
 function jumpFav() {
   store.activeCategoryId = 'favorites';
-  const el = document.getElementById('cat-favorites');
-  if (el) {
-    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  } else {
-    showToast('还没有收藏:把鼠标放到网站卡片上,点右上角 ☆ 即可收藏');
-  }
+  document.getElementById('cat-favorites')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 // 管理员:拖拽排序分类
@@ -28,10 +51,18 @@ function onDragStart(e, cat) {
 }
 function onDrop(e, target) {
   e.preventDefault();
-  if (!dragId || dragId === target._id) return;
+  // 只有网站分类之间可以拖拽换位(APP 分类请在管理面板里混排)
+  if (!target.cat || !dragId || dragId === target.cat._id) {
+    dragId = '';
+    return;
+  }
   const list = [...store.categories];
   const from = list.findIndex((c) => c._id === dragId);
-  const to = list.findIndex((c) => c._id === target._id);
+  const to = list.findIndex((c) => c._id === target.cat._id);
+  if (from < 0 || to < 0) {
+    dragId = '';
+    return;
+  }
   const [moved] = list.splice(from, 1);
   list.splice(to, 0, moved);
   store.categories = list;
@@ -55,20 +86,25 @@ function onDrop(e, target) {
         <span class="cnt" v-if="store.favIds.length">{{ store.favIds.length }}</span>
       </button>
       <button
-        v-for="cat in store.categories"
-        :key="cat._id"
+        v-for="it in items"
+        :key="it.key"
         class="cat"
-        :class="{ active: store.activeCategoryId === cat._id }"
-        :draggable="store.isAdmin"
-        @click="jump(cat._id)"
-        @dragstart="onDragStart($event, cat)"
+        :class="{ active: store.activeCategoryId === it.jumpId, app: it.isApp }"
+        :draggable="store.isAdmin && !it.isApp"
+        @click="jump(it.jumpId)"
+        @dragstart="!it.isApp && onDragStart($event, it.cat)"
         @dragover.prevent
-        @drop="onDrop($event, cat)"
-        :title="store.isAdmin ? '点击跳转,拖拽可排序' : cat.description"
+        @drop="onDrop($event, it)"
+        :title="it.isApp
+          ? `${it.name}(APP 分类)· 点击跳到 APP 区块`
+          : (store.isAdmin ? '点击跳转,拖拽可排序' : it.cat.description)"
       >
-        <span class="ic">{{ cat.icon }}</span>
-        <span class="nm">{{ cat.name }}</span>
-        <span class="cnt">{{ cat.siteCount }}</span>
+        <span class="ic">
+          <img v-if="it.img" :src="it.img" alt="" class="ic-img" referrerpolicy="no-referrer" />
+          <template v-else>{{ it.icon }}</template>
+        </span>
+        <span class="nm">{{ it.name }}</span>
+        <span class="cnt">{{ it.count }}</span>
       </button>
     </nav>
     <AdZone position="sidebar" />
@@ -92,7 +128,11 @@ function onDrop(e, target) {
 .cat.active {
   background: var(--accent-soft); color: var(--accent);
 }
-.ic { width: 20px; text-align: center; }
+.ic {
+  width: 20px; flex: none; text-align: center;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.ic-img { width: 16px; height: 16px; border-radius: 4px; object-fit: cover; display: block; }
 .nm { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cnt {
   font-size: 11px; color: var(--text-soft);

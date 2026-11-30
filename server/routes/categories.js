@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import Category from '../models/Category.js';
+import Subcategory from '../models/Subcategory.js';
 import Site from '../models/Site.js';
 import { requireAuth } from '../middleware/auth.js';
 import { cacheGet, cacheSet, cacheClear } from '../utils/cache.js';
@@ -68,9 +69,11 @@ router.delete('/:id', requireAuth, async (req, res) => {
   const category = await Category.findByIdAndDelete(req.params.id);
   if (!category) return res.status(404).json({ message: '分类不存在' });
   await Site.deleteMany({ category: req.params.id });
+  await Subcategory.deleteMany({ category: req.params.id });
   cacheClear('categories:');
   cacheClear('sites:');
-  res.json({ message: '已删除分类及其下网站' });
+  cacheClear('subcats:');
+  res.json({ message: '已删除分类及其下网站、二级分类' });
 });
 
 export default router;

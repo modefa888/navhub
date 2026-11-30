@@ -324,6 +324,7 @@ async function copyLink() {
         <p class="desc">{{ site.description || '暂无简介' }}</p>
         <div class="meta">
           <span v-if="category" class="tag">{{ category.icon }} {{ category.name }}</span>
+          <span v-if="site.subcategory" class="tag sub">{{ site.subcategory }}</span>
           <span
             v-for="t in site.tags || []" :key="t" class="tag site-tag"
             :style="{ color: tagColor(t), background: `color-mix(in srgb, ${tagColor(t)} 13%, transparent)` }"
@@ -501,6 +502,7 @@ async function copyLink() {
   background: var(--bg-soft); color: var(--text-soft);
 }
 .tag { background: var(--accent-soft); color: var(--accent); }
+.tag.sub { background: var(--bg-soft); color: var(--accent); border: 1px dashed var(--accent-soft); }
 .site-tag { background: var(--bg-soft); color: var(--text-soft); font-weight: 500; }
 
 /* 网站截图大图 */

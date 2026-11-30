@@ -16,7 +16,8 @@ const panelEl = ref(null);
 const panelStyle = ref({});
 
 const selected = computed(() => props.options.find((o) => o.value === props.modelValue));
-const display = computed(() => selected.value?.label ?? props.placeholder);
+// shortLabel:按钮上显示的文案(下拉项里可以用更短的 label)
+const display = computed(() => selected.value?.shortLabel ?? selected.value?.label ?? props.placeholder);
 
 // 依据触发器位置定位面板:下方空间不足时向上展开
 function updatePosition() {
@@ -83,8 +84,10 @@ onBeforeUnmount(() => {
       <transition name="sm-pop">
         <div v-if="open" ref="panelEl" class="sm-panel" :class="{ up: upward }" :style="panelStyle">
           <button v-for="o in options" :key="o.value" type="button" class="sm-opt"
-            :class="{ active: o.value === modelValue }" @click="choose(o)">
-            {{ o.label }}
+            :class="{ active: o.value === modelValue, 'sm-sub': o.sub }" @click="choose(o)">
+            <span class="sm-opt-label">
+              <span v-if="o.sub" class="sm-branch">└</span>{{ o.label }}
+            </span>
             <span v-if="o.value === modelValue" class="sm-check">✓</span>
           </button>
           <div v-if="!options.length" class="sm-empty">暂无选项</div>
@@ -128,7 +131,12 @@ onBeforeUnmount(() => {
 }
 .sm-opt:hover { background: var(--accent-soft); }
 .sm-opt.active { color: var(--accent); font-weight: 600; background: var(--accent-soft); }
-.sm-check { font-size: 12px; }
+/* 二级选项:缩进显示,与一级分类区分 */
+.sm-opt.sm-sub { padding-left: 26px; font-size: 13px; color: var(--text-soft); }
+.sm-opt.sm-sub.active { color: var(--accent); }
+.sm-opt-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sm-branch { margin-right: 6px; opacity: 0.5; }
+.sm-check { font-size: 12px; flex: none; }
 .sm-empty { padding: 14px; text-align: center; color: var(--text-soft); font-size: 13px; }
 
 .sm-pop-enter-active, .sm-pop-leave-active { transition: opacity 0.15s, transform 0.15s; }

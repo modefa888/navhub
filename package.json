@@ -8,9 +8,13 @@
     "dev": "node --watch server/index.js",
     "start": "node server/index.js",
     "seed": "node scripts/seed.js",
+    "seed:apps": "node scripts/seed-apps.js",
+    "seed:apps:clean": "node scripts/seed-apps.js --clean",
     "build": "cd web && npm run build",
     "web:dev": "cd web && npm run dev",
-    "setup": "npm install && npm run build"
+    "setup": "npm install && npm run build",
+    "seed:subcats": "node scripts/seed-subcats.js",
+    "seed:subcats:clear": "node scripts/seed-subcats.js --clear"
   },
   "engines": {
     "node": ">=18"

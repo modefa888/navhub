@@ -5,8 +5,16 @@ const THEME_KEY = 'navhub_theme';
 
 /* ===== 我的收藏(纯浏览器本地,localStorage,与后端无关) ===== */
 const FAV_KEY = 'navhub_favs';
+const CUSTOM_FAV_KEY = 'navhub_custom_favs';
 function loadFavs() {
   try { return JSON.parse(localStorage.getItem(FAV_KEY) || '[]'); } catch { return []; }
+}
+// 用户直接粘贴网址添加的收藏(站内不存在也能收藏,数据全在本地)
+function loadCustomFavs() {
+  try {
+    const list = JSON.parse(localStorage.getItem(CUSTOM_FAV_KEY) || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch { return []; }
 }
 
 export const store = reactive({
@@ -17,10 +25,16 @@ export const store = reactive({
   username: '',
   // 数据
   categories: [],
+  subcats: [],           // 二级分类(自定义,挂在某一级分类下)
+  appCategories: [],     // APP 分类(自定义,与网站分类独立)
+  appSubcats: [],        // APP 二级分类(挂在 APP 一级分类下)
   sites: [],
   topSites: [],
   ads: [],               // 已上线的广告(按位置过滤渲染)
-  favIds: loadFavs(),    // 我的收藏(站点 id,浏览器本地,新收藏在前)
+  apps: [],              // APP 推荐(已上线)
+  layout: { key: 'home', sections: [] }, // 首页区块顺序(网站分类 + APP 推荐混排)
+  favIds: loadFavs(),    // 我的收藏(站点 id 或 local: 自定义收藏 id,浏览器本地,新收藏在前)
+  customFavs: loadCustomFavs(), // 直接粘贴网址添加的本地收藏(站内可能没有)
   loading: true,
   error: '',
   // 界面状态
@@ -77,8 +91,13 @@ export async function loadData(silent = false) {
     store.categories = categories;
     store.sites = sites;
     store.topSites = topSites;
-    // 广告是辅助内容,拉取失败不阻塞主数据展示
+    // 广告 / APP 推荐是辅助内容,拉取失败不阻塞主数据展示
     api.ads().then((ads) => (store.ads = ads)).catch(() => {});
+    api.apps().then((apps) => (store.apps = apps)).catch(() => {});
+    api.layout().then((l) => (store.layout = l)).catch(() => {});
+    api.subcategories().then((list) => (store.subcats = list)).catch(() => {});
+    api.appCategories().then((list) => (store.appCategories = list)).catch(() => {});
+    api.appSubcategories().then((list) => (store.appSubcats = list)).catch(() => {});
   } catch (e) {
     if (!silent) store.error = friendlyError(e);
   } finally {
@@ -142,8 +161,116 @@ export function persistFavs() {
 // 新收藏插到最前;返回最新收藏状态
 export function toggleFav(id) {
   const i = store.favIds.indexOf(id);
-  if (i >= 0) store.favIds.splice(i, 1);
-  else store.favIds.unshift(id);
+  if (i >= 0) {
+    store.favIds.splice(i, 1);
+    // 取消的是自定义收藏时,一并清掉本地数据
+    if (String(id).startsWith('local:')) {
+      store.customFavs = store.customFavs.filter((f) => f._id !== id);
+      persistCustomFavs();
+    }
+  } else {
+    store.favIds.unshift(id);
+  }
   persistFavs();
   return i < 0;
 }
+
+/* ===== 自定义收藏:直接粘贴网址即可收藏(不依赖后端) ===== */
+export function persistCustomFavs() {
+  try {
+    localStorage.setItem(CUSTOM_FAV_KEY, JSON.stringify(store.customFavs));
+  } catch { /* 隐私模式忽略 */ }
+}
+
+// 补全协议并校验域名;非法返回空串
+export function normalizeSiteUrl(raw) {
+  let v = String(raw || '').trim();
+  if (!v) return '';
+  if (!/^https?:\/\//i.test(v)) v = `https://${v}`;
+  try {
+    const u = new URL(v);
+    if (!u.hostname || !u.hostname.includes('.')) return '';
+    return u.href;
+  } catch {
+    return '';
+  }
+}
+// 看起来像网址(用于弹窗里提示「直接收藏」)
+export function isUrlLike(raw) {
+  const v = String(raw || '').trim();
+  if (!v || /\s/.test(v)) return false;
+  return Boolean(normalizeSiteUrl(v)) && (v.includes('.') || /^https?:\/\//i.test(v));
+}
+
+// 直接收藏一个网址:同名 url 复用已有条目,返回收藏项
+export function addCustomFav(rawUrl, rawName = '') {
+  const url = normalizeSiteUrl(rawUrl);
+  if (!url) return null;
+  const host = new URL(url).hostname.replace(/^www\./i, '');
+  const exists = store.customFavs.find((f) => f.url === url);
+  const id = exists?._id || `local:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const item = {
+    _id: id,
+    name: (rawName || '').trim() || host,
+    url,
+    host,
+    description: '本地收藏 · 仅本机可见',
+    tags: ['本地收藏'],
+    _local: true,
+  };
+  if (exists) Object.assign(exists, item);
+  else store.customFavs.unshift(item);
+  if (!store.favIds.includes(id)) store.favIds.unshift(id);
+  persistCustomFavs();
+  persistFavs();
+  return item;
+}
+
+// 收藏 id → 站点数据(站内站点或自定义收藏)
+export function findFavSite(id) {
+  return store.sites.find((s) => s._id === id) || store.customFavs.find((f) => f._id === id) || null;
+}
+
+/* ===== 首页区块顺序:网站分类 + 各 APP 一级分类,按后台分类列表的混排顺序展示 ===== */
+export const homeSections = computed(() => {
+  const order = Array.isArray(store.layout?.sections) ? store.layout.sections : [];
+  const catByKey = new Map(store.categories.map((c) => [`cat:${c._id}`, c]));
+  const appMeta = new Map(store.appCategories.map((c) => [c.name, c]));
+
+  // APP 一级分类:分类目录里的顺序 + APP 实际用到的分类(目录外的按出现顺序补在后面)
+  const appNames = [];
+  const addAppName = (n) => {
+    const name = String(n || '').trim();
+    if (name && !appNames.includes(name)) appNames.push(name);
+  };
+  store.appCategories.forEach((c) => addAppName(c.name));
+  store.apps.forEach((a) => addAppName(a.category));
+
+  const out = [];
+  const used = new Set();
+  const pushCat = (cat) => {
+    const key = `cat:${cat._id}`;
+    if (used.has(key)) return;
+    used.add(key);
+    out.push({ type: 'cat', key, cat });
+  };
+  const pushApp = (name) => {
+    const key = `appcat:${name}`;
+    if (used.has(key)) return;
+    used.add(key);
+    out.push({ type: 'appcat', key, name, meta: appMeta.get(name) || { name } });
+  };
+  const pushAllApps = () => appNames.forEach(pushApp);
+
+  order.forEach((k) => {
+    if (k === 'app') return pushAllApps();          // 兼容旧配置:一个 'app' 代表全部 APP 区块
+    if (k.startsWith('appcat:')) return pushApp(k.slice(7));
+    const cat = catByKey.get(k);
+    if (cat) pushCat(cat);
+  });
+
+  // 没配置过顺序的:网站分类按 order 追加,再补上 APP 分类
+  store.categories.forEach(pushCat);
+  appNames.forEach(pushApp);
+  return out;
+});

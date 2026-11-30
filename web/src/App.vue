@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted, watch, nextTick } from 'vue';
-import { store, applyTheme, toggleTheme, loadData, navigate } from './store.js';
+import { store, homeSections, applyTheme, toggleTheme, loadData, navigate } from './store.js';
 import SearchBar from './components/SearchBar.vue';
 import Sidebar from './components/Sidebar.vue';
 import CategorySection from './components/CategorySection.vue';
@@ -9,6 +9,8 @@ import FavoritesSection from './components/FavoritesSection.vue';
 import AdZone from './components/AdZone.vue';
 import SettingsPage from './components/SettingsPage.vue';
 import SiteDetail from './components/SiteDetail.vue';
+import AppSection from './components/AppSection.vue';
+import AppDetail from './components/AppDetail.vue';
 import HomeSkeleton from './components/HomeSkeleton.vue';
 import DetailSkeleton from './components/DetailSkeleton.vue';
 import ErrorState from './components/ErrorState.vue';
@@ -38,11 +40,6 @@ function jumpTo(catId) {
   document.getElementById(`cat-${catId}`)?.scrollIntoView({ behavior: 'smooth' });
   clearTimeout(suppressHighlight._t);
   suppressHighlight._t = setTimeout(() => (suppressHighlight = false), 900);
-}
-
-// 主页管理员的「添加网站」:跳到设置页并自动打开添加表单
-function onAddSite(category) {
-  navigate(`/settings?add=${category._id}`);
 }
 
 // 校验已有令牌,失败则清除
@@ -98,10 +95,74 @@ const route = ref(location.pathname + location.search);
 window.addEventListener('popstate', () => (route.value = location.pathname + location.search));
 const pathOnly = computed(() => route.value.split('?')[0]);
 
+// 详情页/设置页切换时由 script 自己控制滚动位置,禁用浏览器自动恢复
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+
+// 首页滚动位置持久化:刷新页面后也能回到原来的位置
+const HOME_SCROLL_KEY = 'navhub_home_scroll';
+function saveHomeScroll() {
+  try {
+    sessionStorage.setItem(HOME_SCROLL_KEY, String(Math.round(window.scrollY || 0)));
+  } catch { /* 隐私模式忽略 */ }
+}
+function readHomeScroll() {
+  try {
+    return Number(sessionStorage.getItem(HOME_SCROLL_KEY) || 0) || 0;
+  } catch {
+    return 0;
+  }
+}
+// 滚动时节流记录(只记首页)
+let saveScrollTimer = null;
+window.addEventListener(
+  'scroll',
+  () => {
+    if (pathOnly.value !== '/') return;
+    clearTimeout(saveScrollTimer);
+    saveScrollTimer = setTimeout(saveHomeScroll, 120);
+  },
+  { passive: true }
+);
+
+// 滚动策略:
+//   · 进入详情页 / 设置页 → 从顶部开始显示
+//   · 回到首页 → 恢复到离开时的浏览位置(不再强行拽回顶部)
+let homeScrollY = 0;
+watch(pathOnly, (to, from) => {
+  // watcher 在 DOM 更新前触发,此时 scrollY 还是上一页的位置
+  if (from === '/') {
+    homeScrollY = window.scrollY || 0;
+    saveHomeScroll();
+  }
+  nextTick(() => {
+    const top = to === '/' ? homeScrollY : 0;
+    window.scrollTo({ top, left: 0, behavior: 'auto' });
+    // 浏览器可能在 popstate 后异步恢复滚动,再补一次保证稳妥
+    requestAnimationFrame(() => window.scrollTo({ top, left: 0, behavior: 'auto' }));
+  });
+});
+
+// 首屏(含刷新)恢复首页滚动位置:等数据渲染出足够高度后再滚,否则会滚不到位
+function restoreScrollOnLoad() {
+  if (pathOnly.value !== '/') return;
+  const y = readHomeScroll();
+  if (!y) return;
+  const apply = () => window.scrollTo({ top: y, left: 0, behavior: 'auto' });
+  nextTick(() => {
+    requestAnimationFrame(() => {
+      apply();
+      // 图片/懒加载会让内容高度继续变化,再补两次
+      setTimeout(apply, 150);
+      setTimeout(apply, 500);
+    });
+  });
+}
+
 onMounted(async () => {
   await attemptLoad();
   await checkToken();
   watchSections();
+  restoreScrollOnLoad();
 });
 
 /* ===== 加载失败自动重试(跨境网络抖动场景),最多 3 次,间隔 5 秒 ===== */
@@ -132,6 +193,13 @@ const detailSite = computed(() => {
   if (!m) return null;
   return store.sites.find((s) => s._id === m[1]) || null;
 });
+
+// 当前路径对应的 APP 详情(未加载完成或找不到时为 null)
+const detailApp = computed(() => {
+  const m = route.value.match(/^\/app\/([a-f0-9]{24})$/i);
+  if (!m) return null;
+  return store.apps.find((a) => a._id === m[1]) || null;
+});
 </script>
 
 <template>
@@ -158,18 +226,22 @@ const detailSite = computed(() => {
       @click="jumpTo('favorites')"
     >🌟 我的收藏</button>
     <button
-      v-for="cat in store.categories" :key="cat._id" class="chip"
-      :class="{ active: store.activeCategoryId === cat._id }"
-      @click="jumpTo(cat._id)"
+      v-for="s in homeSections" :key="s.key" class="chip"
+      :class="{ active: store.activeCategoryId === (s.type === 'cat' ? s.cat._id : `appcat:${s.name}`) }"
+      @click="jumpTo(s.type === 'cat' ? s.cat._id : `appcat:${s.name}`)"
     >
-      {{ cat.icon }} {{ cat.name }}
+      {{ s.type === 'cat' ? `${s.cat.icon} ${s.cat.name}` : `${s.meta.emoji || '📱'} ${s.name}` }}
     </button>
   </div>
 
   <!-- 加载骨架屏:详情页直达时用详情骨架,主页用主页骨架 -->
-  <DetailSkeleton v-if="pathOnly.startsWith('/site/') && store.loading && !detailSite" />
+  <DetailSkeleton
+    v-if="store.loading && ((pathOnly.startsWith('/site/') && !detailSite) || (pathOnly.startsWith('/app/') && !detailApp))"
+  />
 
   <SiteDetail v-else-if="detailSite" :site="detailSite" />
+
+  <AppDetail v-else-if="detailApp" :app="detailApp" />
 
   <!-- 设置页:登录 + 管理面板 -->
   <SettingsPage v-else-if="pathOnly === '/settings'" :route-path="route" />
@@ -186,12 +258,16 @@ const detailSite = computed(() => {
         <AdZone position="banner" />
         <FavoritesSection />
         <TopSites />
-        <template v-for="cat in store.categories" :key="cat._id">
-          <CategorySection
-            :category="cat" :data-cat-id="cat._id"
-            class="section" @add="onAddSite"
-          />
-          <AdZone v-if="catHasMatch(cat._id)" position="inline" :after-cat="cat._id" />
+        <!-- 网站分类与各 APP 分类按后台分类列表的混排顺序渲染 -->
+        <template v-for="s in homeSections" :key="s.key">
+          <AppSection v-if="s.type === 'appcat'" :cat-name="s.name" :meta="s.meta" />
+          <template v-else>
+            <CategorySection
+              :category="s.cat" :data-cat-id="s.cat._id"
+              class="section"
+            />
+            <AdZone v-if="catHasMatch(s.cat._id)" position="inline" :after-cat="s.cat._id" />
+          </template>
         </template>
         <div v-if="!store.categories.length" class="empty">
           还没有分类,登录管理员后开始创建吧

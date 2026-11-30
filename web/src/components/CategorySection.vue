@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { store, showToast } from '../store.js';
 import { api } from '../api.js';
 import SiteCard from './SiteCard.vue';
@@ -8,7 +8,6 @@ import { isAdVisible } from '../composables/useAdClose.js';
 import { slotOf } from '../utils/adSlot.js';
 
 const props = defineProps({ category: { type: Object, required: true } });
-defineEmits(['add']);
 
 // 管理员:在分类内拖拽排序网站。targetSite 为空表示放到末尾
 function reorder(draggedId, targetSite) {
@@ -43,7 +42,8 @@ function onGridDrop(e) {
   if (draggedId) reorder(draggedId, null);
 }
 
-const list = computed(() => {
+// 关键词过滤后的本站网站
+const kwList = computed(() => {
   const kw = store.keyword.trim().toLowerCase();
   const catId = props.category._id;
   return store.sites.filter((s) => {
@@ -56,6 +56,17 @@ const list = computed(() => {
       (s.tags || []).some((t) => t.toLowerCase().includes(kw))
     );
   });
+});
+
+// 二级分类:自由文本,按当前分类下的网站聚合出筛选标签
+const activeSub = ref('');
+const subs = computed(() => [...new Set(kwList.value.map((s) => s.subcategory).filter(Boolean))]);
+const list = computed(() =>
+  activeSub.value ? kwList.value.filter((s) => s.subcategory === activeSub.value) : kwList.value
+);
+// 切换分类/搜索后若当前二级分类已不存在,自动回到「全部」
+watch([subs, () => props.category._id], () => {
+  if (activeSub.value && !subs.value.includes(activeSub.value)) activeSub.value = '';
 });
 
 // 模拟卡片广告:混入本分类的网站网格;搜索时只要本分类还有匹配结果就照常混入,已关闭的不再占位
@@ -83,8 +94,16 @@ const cardItems = computed(() => {
       <span class="ic">{{ category.icon }}</span>
       <h2>{{ category.name }}</h2>
       <span class="desc">{{ category.description }}</span>
-      <button v-if="store.isAdmin" class="btn small add" @click="$emit('add', category)">＋ 添加网站</button>
     </header>
+
+    <!-- 二级分类筛选 -->
+    <div v-if="subs.length > 1" class="sub-row">
+      <button class="sub-chip" :class="{ on: !activeSub }" @click="activeSub = ''">全部</button>
+      <button
+        v-for="c in subs" :key="c" class="sub-chip" :class="{ on: activeSub === c }"
+        @click="activeSub = activeSub === c ? '' : c"
+      >{{ c }}</button>
+    </div>
     <div
       v-if="cardItems.length" class="grid"
       @dragover.prevent="$event.currentTarget.classList.add('drag-over')"
@@ -108,5 +127,17 @@ const cardItems = computed(() => {
 .ic { font-size: 20px; }
 h2 { margin: 0; font-size: 18px; }
 .desc { font-size: 13px; color: var(--text-soft); }
-.add { margin-left: auto; }
+
+/* 二级分类筛选 */
+.sub-row { display: flex; flex-wrap: wrap; gap: 7px; margin: -6px 0 12px; }
+.sub-chip {
+  border: 1px solid var(--border); background: var(--panel-solid); color: var(--text-soft);
+  border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer;
+  transition: all 0.15s;
+}
+.sub-chip:hover { color: var(--accent); border-color: var(--accent-soft); }
+.sub-chip.on {
+  color: #fff; border-color: transparent;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+}
 </style>

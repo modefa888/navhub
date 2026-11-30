@@ -43,6 +43,12 @@ export const api = {
     request('/api/auth/password', { method: 'PUT', body: { oldPassword, newPassword } }),
 
   categories: () => request('/api/categories'),
+  // 二级分类(挂在一级分类下)
+  subcategories: (categoryId = '') =>
+    request(`/api/subcategories${categoryId ? `?categoryId=${categoryId}` : ''}`),
+  createSubcategory: (body) => request('/api/subcategories', { method: 'POST', body }),
+  updateSubcategory: (id, body) => request(`/api/subcategories/${id}`, { method: 'PUT', body }),
+  deleteSubcategory: (id) => request(`/api/subcategories/${id}`, { method: 'DELETE' }),
   createCategory: (body) => request('/api/categories', { method: 'POST', body }),
   updateCategory: (id, body) => request(`/api/categories/${id}`, { method: 'PUT', body }),
   deleteCategory: (id) => request(`/api/categories/${id}`, { method: 'DELETE' }),
@@ -71,6 +77,34 @@ export const api = {
   deleteAd: (id) => request(`/api/ads/${id}`, { method: 'DELETE' }),
   reorderAds: (items) => request('/api/ads/reorder', { method: 'PUT', body: { items } }),
   adClick: (id) => request(`/api/ads/${id}/click`, { method: 'POST' }),
+
+  // APP 分类(与网站分类独立)
+  appCategories: () => request('/api/app-categories'),
+  createAppCategory: (body) => request('/api/app-categories', { method: 'POST', body }),
+  updateAppCategory: (id, body) => request(`/api/app-categories/${id}`, { method: 'PUT', body }),
+  deleteAppCategory: (id) => request(`/api/app-categories/${id}`, { method: 'DELETE' }),
+  reorderAppCategories: (items) => request('/api/app-categories/reorder', { method: 'PUT', body: { items } }),
+  // APP 二级分类
+  appSubcategories: (categoryId = '') =>
+    request(`/api/app-subcategories${categoryId ? `?categoryId=${categoryId}` : ''}`),
+  createAppSubcategory: (body) => request('/api/app-subcategories', { method: 'POST', body }),
+  updateAppSubcategory: (id, body) => request(`/api/app-subcategories/${id}`, { method: 'PUT', body }),
+  deleteAppSubcategory: (id) => request(`/api/app-subcategories/${id}`, { method: 'DELETE' }),
+
+  // APP 推荐
+  apps: (all = false) => request(all ? '/api/apps/all' : '/api/apps'),
+  createApp: (body) => request('/api/apps', { method: 'POST', body }),
+  updateApp: (id, body) => request(`/api/apps/${id}`, { method: 'PUT', body }),
+  deleteApp: (id) => request(`/api/apps/${id}`, { method: 'DELETE' }),
+  reorderApps: (items) => request('/api/apps/reorder', { method: 'PUT', body: { items } }),
+  appClick: (id) => request(`/api/apps/${id}/click`, { method: 'POST' }),
+  appView: (id) => request(`/api/apps/${id}/view`, { method: 'POST' }),
+  appLike: (id) => request(`/api/apps/${id}/like`, { method: 'POST' }),
+  appUnlike: (id) => request(`/api/apps/${id}/like`, { method: 'DELETE' }),
+
+  // 首页区块顺序(网站分类 + APP 推荐统一排序)
+  layout: (key = 'home') => request(`/api/layout?key=${encodeURIComponent(key)}`),
+  saveLayout: (body) => request('/api/layout', { method: 'PUT', body }),
 
   importBookmarks: (html) => request('/api/import/bookmarks', { method: 'POST', body: { html } }),
 };

@@ -171,7 +171,7 @@ router.delete('/:id/like', async (req, res) => {
 
 // 新建网站
 router.post('/', requireAuth, async (req, res) => {
-  const { name, url, description, icon, tags, screenshot, needVerify, categoryId } = req.body || {};
+  const { name, url, description, icon, tags, screenshot, needVerify, categoryId, subcategory } = req.body || {};
   if (!name?.trim() || !url?.trim() || !categoryId) {
     return res.status(400).json({ message: '名称、链接和分类为必填项' });
   }
@@ -186,6 +186,7 @@ router.post('/', requireAuth, async (req, res) => {
     screenshot: screenshot?.trim() || '',
     needVerify: needVerify === true,
     category: categoryId,
+    subcategory: String(subcategory || '').replace(/\s+/g, ' ').trim().slice(0, 30),
     order: max + 1,
   });
   cacheClear('sites:');
@@ -204,7 +205,7 @@ router.put('/reorder', requireAuth, async (req, res) => {
 
 // 更新网站
 router.put('/:id', requireAuth, async (req, res) => {
-  const { name, url, description, icon, tags, screenshot, needVerify, categoryId } = req.body || {};
+  const { name, url, description, icon, tags, screenshot, needVerify, categoryId, subcategory } = req.body || {};
   const site = await Site.findByIdAndUpdate(
     req.params.id,
     {
@@ -216,6 +217,9 @@ router.put('/:id', requireAuth, async (req, res) => {
       ...(screenshot !== undefined && { screenshot: String(screenshot).trim().slice(0, 500) }),
       ...(needVerify !== undefined && { needVerify: needVerify === true }),
       ...(categoryId && { category: categoryId }),
+      ...(subcategory !== undefined && {
+        subcategory: String(subcategory || '').replace(/\s+/g, ' ').trim().slice(0, 30),
+      }),
     },
     { new: true, runValidators: true }
   );

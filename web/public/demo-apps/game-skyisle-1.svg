@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#6366f1"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="720" fill="url(#bg)"/>
+  
+      <circle cx="980" cy="180" r="76" fill="#ffffff" opacity="0.28"/>
+      <path d="M0 520 L220 380 L420 470 L640 330 L900 460 L1100 360 L1280 470 L1280 720 L0 720Z"
+            fill="#0f172a" opacity="0.28"/>
+      <path d="M0 600 L260 470 L520 560 L780 430 L1040 540 L1280 460 L1280 720 L0 720Z"
+            fill="#0f172a" opacity="0.45"/>
+      <path d="M520 300l40 66-40 66-40-66z" fill="#ffffff" opacity="0.75"/>
+  <text x="640" y="150" font-size="54" text-anchor="middle"
+        fill="#ffffff" font-family="PingFang SC, Microsoft YaHei, Arial" font-weight="700"
+        opacity="0.92">天空孤岛</text>
+  <text x="640" y="196" font-size="24" text-anchor="middle"
+        fill="#ffffff" opacity="0.72" font-family="PingFang SC, Arial">浮空群岛探索冒险,滑翔、攀爬与解谜结</text>
+  
+      <rect x="40" y="36" width="220" height="14" rx="7" fill="#0f172a" opacity="0.55"/>
+      <rect x="40" y="36" width="150" height="14" rx="7" fill="#38bdf8"/>
+      <rect x="40" y="60" width="160" height="10" rx="5" fill="#0f172a" opacity="0.35"/>
+      <circle cx="1180" cy="70" r="34" fill="#ffffff" opacity="0.18"/>
+      <circle cx="1180" cy="70" r="34" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="3"/>
+      <path d="M1168 78l12-22 12 22z" fill="#ffffff" opacity="0.8"/>
+</svg>

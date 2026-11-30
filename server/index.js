@@ -9,9 +9,14 @@ import { connectDB } from './db.js';
 import User from './models/User.js';
 import authRoutes from './routes/auth.js';
 import categoryRoutes from './routes/categories.js';
+import subcategoryRoutes from './routes/subcategories.js';
 import siteRoutes from './routes/sites.js';
 import adRoutes from './routes/ads.js';
+import appRoutes from './routes/apps.js';
+import appCategoryRoutes from './routes/appCategories.js';
+import appSubcategoryRoutes from './routes/appSubcategories.js';
 import importRoutes from './routes/import.js';
+import layoutRoutes from './routes/layout.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -37,9 +42,14 @@ app.use('/uploads', express.static(uploadsDir, { maxAge: '7d' }));
 // API 路由
 app.use('/api/auth', authRoutes);
 app.use('/api/categories', categoryRoutes);
+app.use('/api/subcategories', subcategoryRoutes);
 app.use('/api/sites', siteRoutes);
 app.use('/api/ads', adRoutes);
+app.use('/api/apps', appRoutes);
+app.use('/api/app-categories', appCategoryRoutes);
+app.use('/api/app-subcategories', appSubcategoryRoutes);
 app.use('/api/import', importRoutes);
+app.use('/api/layout', layoutRoutes);
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', name: 'NavHub' }));
 
 // 生产模式:托管前端构建产物,SPA 回退

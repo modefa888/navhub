@@ -28,7 +28,12 @@ const iconOk = ref(null);
 watch(iconSrc, () => (iconOk.value = null));
 
 // 点击卡片进入站内详情页,访问目标网站在详情页进行
+// 本地收藏(local: 前缀)在站内没有详情,直接新标签打开
 function goDetail() {
+  if (props.site._local || String(props.site._id).startsWith('local:')) {
+    window.open(props.site.url, '_blank', 'noopener');
+    return;
+  }
   navigate(`/site/${props.site._id}`);
 }
 

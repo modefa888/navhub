@@ -1,6 +1,6 @@
 <script setup>
 import { ref, reactive, computed, watch, nextTick, onBeforeUnmount } from 'vue';
-import { store, showToast, loadData, logout, navigate } from '../store.js';
+import { store, homeSections, showToast, loadData, logout, navigate } from '../store.js';
 import SelectMenu from './SelectMenu.vue';
 import ConfirmDialog from './ConfirmDialog.vue';
 import AdZone from './AdZone.vue';
@@ -34,13 +34,18 @@ function matchKw(s) {
 }
 const groupedSites = computed(() =>
   store.categories
-    .filter((c) => !filterCat.value || c._id === filterCat.value)
+    .filter((c) => !filterCatId.value || c._id === filterCatId.value)
     .map((c) => ({
       catId: c._id,
       cat: c,
-      sites: store.sites.filter((s) => (s.category?._id || s.category) === c._id && matchKw(s)),
+      sites: store.sites.filter(
+        (s) =>
+          (s.category?._id || s.category) === c._id &&
+          (!filterSub.value || s.subcategory === filterSub.value) &&
+          matchKw(s)
+      ),
     }))
-    .filter((g) => (kw.value ? g.sites.length > 0 : g.sites.length || filterCat.value))
+    .filter((g) => (kw.value ? g.sites.length > 0 : g.sites.length || (filterCatId.value && !filterSub.value)))
 );
 
 // 管理列表的小图标:加载成功显示图标,失败/加载中显示首字符
@@ -55,7 +60,43 @@ const confirmRef = ref(null);
 const catOptions = computed(() =>
   store.categories.map((c) => ({ value: c._id, label: `${c.icon} ${c.name}` }))
 );
-const filterOptions = computed(() => [{ value: '', label: '📋 全部分类' }, ...catOptions.value]);
+// 某分类下实际的二级分类(目录 + 站点已用的合并)
+function subsOfCategory(catId) {
+  const id = String(catId);
+  const fromTable = store.subcats.filter((x) => String(x.category) === id).map((x) => x.name);
+  const fromSites = store.sites
+    .filter((s) => (s.category?._id || s.category) === id)
+    .map((s) => s.subcategory)
+    .filter(Boolean);
+  return [...new Set([...fromTable, ...fromSites])];
+}
+
+// 筛选下拉:一级分类 + 其下的二级分类(缩进成两级列表)
+const filterOptions = computed(() => {
+  const out = [{ value: '', label: '📋 全部分类' }];
+  store.categories.forEach((c) => {
+    out.push({ value: c._id, label: `${c.icon} ${c.name}`, shortLabel: `${c.icon} ${c.name}` });
+    subsOfCategory(c._id).forEach((n) => {
+      out.push({
+        value: `sub:${c._id}|${n}`,
+        label: n,
+        shortLabel: `${c.name} / ${n}`,
+        sub: true,
+      });
+    });
+  });
+  return out;
+});
+
+// 筛选值解析:sub:<一级分类id>|<二级分类名> 或 纯一级分类 id
+const filterCatId = computed(() => {
+  const v = String(filterCat.value || '');
+  return v.startsWith('sub:') ? v.slice(4).split('|')[0] : v;
+});
+const filterSub = computed(() => {
+  const v = String(filterCat.value || '');
+  return v.startsWith('sub:') ? v.slice(4).split('|').slice(1).join('|') : '';
+});
 
 /* ===== 拖拽排序(指针事件实现,不依赖浏览器原生 HTML5 拖放) ===== */
 function catIdOf(s) {
@@ -152,6 +193,38 @@ function moveRow(kind, id, overId) {
     const list = adminAds.value.map((x) => (ids.has(x._id) ? group[i++] : x));
     list.forEach((x, idx) => (x.order = idx));
     adminAds.value = list;
+    return;
+  }
+  if (kind === 'app') {
+    const list = [...adminApps.value];
+    const from = list.findIndex((x) => x._id === id);
+    const to = list.findIndex((x) => x._id === overId);
+    if (from < 0 || to < 0 || from === to) return;
+    const [moved] = list.splice(from, 1);
+    list.splice(to, 0, moved);
+    list.forEach((x, i) => (x.order = i));
+    adminApps.value = list;
+    return;
+  }
+  if (kind === 'appcat') {
+    const list = [...store.appCategories];
+    const from = list.findIndex((x) => x._id === id);
+    const to = list.findIndex((x) => x._id === overId);
+    if (from < 0 || to < 0 || from === to) return;
+    const [moved] = list.splice(from, 1);
+    list.splice(to, 0, moved);
+    list.forEach((x, i) => (x.order = i));
+    store.appCategories = list;
+    return;
+  }
+  if (kind === 'layout') {
+    const list = [...homeSections.value.map((s) => s.key)];
+    const from = list.indexOf(id);
+    const to = list.indexOf(overId);
+    if (from < 0 || to < 0 || from === to) return;
+    const [moved] = list.splice(from, 1);
+    list.splice(to, 0, moved);
+    store.layout = { ...store.layout, sections: list };
   }
 }
 
@@ -176,6 +249,38 @@ async function saveOrder(ctx) {
       await api.reorderAds(adminAds.value.map((a, i) => ({ _id: a._id, order: i })));
       showToast('顺序已保存');
       await refreshStoreAds();
+      return;
+    }
+    if (ctx.kind === 'app') {
+      await api.reorderApps(adminApps.value.map((a, i) => ({ _id: a._id, order: i })));
+      showToast('顺序已保存');
+      await refreshStoreApps();
+      return;
+    }
+    if (ctx.kind === 'appcat') {
+      await api.reorderAppCategories(store.appCategories.map((c, i) => ({ _id: c._id, order: i })));
+      showToast('分类顺序已保存');
+      return;
+    }
+    if (ctx.kind === 'layout') {
+      await api.saveLayout({ key: 'home', sections: store.layout.sections });
+      // 同步两类分类各自的 order,让侧栏分类顺序 / APP 区块内顺序与首页保持一致
+      const catIds = homeSections.value.filter((x) => x.type === 'cat').map((x) => x.cat._id);
+      const appCatIds = homeSections.value
+        .filter((x) => x.type === 'appcat')
+        .map((x) => x.meta?._id)
+        .filter(Boolean);
+      const catById = new Map(store.categories.map((c) => [c._id, c]));
+      store.categories = catIds.map((id) => catById.get(id)).filter(Boolean);
+      const appById = new Map(store.appCategories.map((c) => [c._id, c]));
+      store.appCategories = appCatIds.map((id) => appById.get(id)).filter(Boolean);
+      await Promise.all([
+        api.reorderCategories(catIds.map((id, i) => ({ _id: id, order: i }))).catch(() => {}),
+        appCatIds.length
+          ? api.reorderAppCategories(appCatIds.map((id, i) => ({ _id: id, order: i }))).catch(() => {})
+          : Promise.resolve(),
+      ]);
+      showToast('首页区块顺序已保存');
     }
   } catch (err) {
     showToast(err.message);
@@ -183,9 +288,23 @@ async function saveOrder(ctx) {
 }
 
 /* ===== 网站 CRUD ===== */
-const siteForm = reactive({ _id: '', name: '', url: '', description: '', icon: '', tags: '', screenshot: '', needVerify: false, categoryId: '' });
+const siteForm = reactive({ _id: '', name: '', url: '', description: '', icon: '', tags: '', screenshot: '', needVerify: false, categoryId: '', subcategory: '' });
 const siteFormCat = ref('');
 const fetching = ref(false);
+// 已有二级分类,用于表单输入提示
+const siteSubOptions = computed(() => [
+  ...new Set(store.sites.map((s) => s.subcategory).filter(Boolean)),
+]);
+// 当前一级分类下已有的二级分类(目录 + 站点实际用到的,合并后可直接点选)
+const subOptionsOfCat = computed(() => {
+  const catId = String(siteFormCat.value);
+  const fromTable = store.subcats.filter((x) => String(x.category) === catId).map((x) => x.name);
+  const fromSites = store.sites
+    .filter((s) => catIdOf(s) === catId)
+    .map((s) => s.subcategory)
+    .filter(Boolean);
+  return [...new Set([...fromTable, ...fromSites])].map((c) => ({ value: c, label: c }));
+});
 
 // 标签输入串 → 数组(逗号/顿号/空格分隔,单个 ≤20 字,最多 8 个)
 function tagsToArray(str) {
@@ -300,7 +419,7 @@ const previewSrc = computed(() => {
 watch([() => siteForm.icon, () => siteForm.url], () => (previewOk.value = null));
 
 function openAddSite(catId) {
-  Object.assign(siteForm, { _id: '', name: '', url: '', description: '', icon: '', tags: '', screenshot: '', needVerify: false });
+  Object.assign(siteForm, { _id: '', name: '', url: '', description: '', icon: '', tags: '', screenshot: '', needVerify: false, subcategory: '' });
   siteFormCat.value = catId || store.categories[0]?._id || '';
   syncSitePreview();
   siteModalOpen.value = true;
@@ -315,6 +434,7 @@ function openEditSite(site) {
     tags: (site.tags || []).join(', '),
     screenshot: site.screenshot || '',
     needVerify: site.needVerify === true,
+    subcategory: site.subcategory || '',
   });
   siteFormCat.value = site.category?._id || site.category;
   syncSitePreview();
@@ -431,6 +551,14 @@ async function saveSite() {
       bumpSiteCount(siteFormCat.value, 1);
       pushLog({ kind: 'site', label: created.name || siteForm.name, detail: created.url || siteForm.url, ids: [created._id] });
     }
+    // 二级分类不存在时自动登记到目录,方便下次直接选
+    const subName = String(siteForm.subcategory || '').trim();
+    const catId = String(siteFormCat.value);
+    if (subName && !store.subcats.some((x) => String(x.category) === catId && x.name === subName)) {
+      api.createSubcategory({ name: subName, category: catId })
+        .then((created) => store.subcats.push(created))
+        .catch(() => {});
+    }
     siteModalOpen.value = false;
     showToast('已保存');
   } catch (e) {
@@ -456,26 +584,74 @@ async function removeSite(site) {
   }
 }
 
-/* ===== 分类 CRUD ===== */
+/* ===== 分类 CRUD(新建时可选「网站分类 / APP 分类」) ===== */
 const catModalOpen = ref(false);
-const catForm = reactive({ _id: '', name: '', icon: '📁', description: '' });
+const catForm = reactive({ _id: '', name: '', icon: '📁', description: '', iconUrl: '' });
+// 新增分类的类型:site = 网站分类,app = APP 分类(编辑时固定为 site)
+const catFormType = ref('site');
+const catFormTypeOptions = [
+  { value: 'site', label: '🏷 网站分类' },
+  { value: 'app', label: '📱 APP 分类' },
+];
+const catIconUploading = ref(false);
 
-function openAddCat() {
-  Object.assign(catForm, { _id: '', name: '', icon: '📁', description: '' });
+function openAddCat(type = 'site') {
+  catFormType.value = type;
+  Object.assign(catForm, { _id: '', name: '', icon: type === 'app' ? '📱' : '📁', description: '', iconUrl: '' });
   catModalOpen.value = true;
 }
 function openEditCat(cat) {
-  Object.assign(catForm, { _id: cat._id, name: cat.name, icon: cat.icon, description: cat.description });
+  catFormType.value = 'site';
+  Object.assign(catForm, { _id: cat._id, name: cat.name, icon: cat.icon, description: cat.description, iconUrl: '' });
   catModalOpen.value = true;
 }
+
+// APP 分类图标:支持填图片 URL 或上传本地图片(网站分类只用 emoji)
+async function onPickCatIcon(e) {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  if (!/^image\//i.test(file.type)) return showToast('请选择图片文件');
+  if (file.size > 4 * 1024 * 1024) return showToast('图片不能超过 4MB');
+  catIconUploading.value = true;
+  try {
+    const dataUrl = await fileToDataUrl(file);
+    const r = await api.uploadScreenshot(dataUrl);
+    catForm.iconUrl = r.url;
+    showToast('图标已上传');
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    catIconUploading.value = false;
+  }
+}
+
 async function saveCat() {
+  const name = catForm.name.trim();
+  if (!name) return showToast('请填写分类名称');
   try {
     if (catForm._id) {
-      const updated = await api.updateCategory(catForm._id, catForm);
+      const updated = await api.updateCategory(catForm._id, {
+        name,
+        icon: catForm.icon.trim() || '📁',
+        description: catForm.description.trim(),
+      });
       const c = store.categories.find((x) => x._id === updated._id);
       if (c) Object.assign(c, updated);
+    } else if (catFormType.value === 'app') {
+      const created = await api.createAppCategory({
+        name,
+        emoji: catForm.icon.trim() || '📱',
+        icon: catForm.iconUrl.trim(),
+        description: catForm.description.trim(),
+      });
+      store.appCategories.push(created);
     } else {
-      const created = await api.createCategory(catForm);
+      const created = await api.createCategory({
+        name,
+        icon: catForm.icon.trim() || '📁',
+        description: catForm.description.trim(),
+      });
       store.categories.push({ ...created, siteCount: 0 });
       store.categories.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
       pushLog({ kind: 'cat', label: created.name, detail: `${created.icon || '📂'} 新建分类`, catIds: [created._id] });
@@ -483,7 +659,7 @@ async function saveCat() {
     catModalOpen.value = false;
     showToast('已保存');
   } catch (e) {
-    showToast(e.message);
+    showToast(e.status === 404 ? '接口未生效,请重启 Node 服务后再试' : e.message);
   }
 }
 async function removeCat(cat) {
@@ -497,7 +673,7 @@ async function removeCat(cat) {
     await api.deleteCategory(cat._id);
     store.categories = store.categories.filter((c) => c._id !== cat._id);
     store.sites = store.sites.filter((s) => (s.category?._id || s.category) !== cat._id);
-    if (filterCat.value === cat._id) filterCat.value = '';
+    if (filterCatId.value === cat._id) filterCat.value = '';
     showToast('已删除');
   } catch (e) {
     showToast(e.message);
@@ -526,7 +702,21 @@ watch(tab, (t) => {
     adsLoaded.value = true;
     loadAds();
   }
+  if (t === 'apps' && !appsLoaded.value) {
+    appsLoaded.value = true;
+    loadApps();
+  }
+  if (t === 'cats') {
+    syncSubcats();
+    syncAppSubcats();
+  }
 });
+
+// 数据就绪后静默补齐 APP 分类目录(管理员),不必等切到分类页
+watch(
+  () => `${store.isAdmin}|${store.apps.length}|${store.categories.length}`,
+  () => syncAppSubcats()
+);
 
 // 同步首页公开广告数据(store.ads 只含已上线项)
 async function refreshStoreAds() {
@@ -719,6 +909,583 @@ async function removeAd(ad) {
     await refreshStoreAds();
   } catch (e) {
     showToast(e.message);
+  }
+}
+
+/* ===== 二级分类管理(挂在每个一级分类下) ===== */
+const subModalOpen = ref(false);
+const subForm = reactive({ _id: '', name: '', categoryId: '' });
+
+function subsOf(catId) {
+  return store.subcats.filter((s) => String(s.category) === String(catId));
+}
+
+// 站点上已经在用、但目录里还没有的二级分类,静默补建到目录(只需一次)
+let subSynced = false;
+function syncSubcats() {
+  if (subSynced || !store.isAdmin) return;
+  const exists = new Set(store.subcats.map((s) => `${String(s.category)}|${s.name}`));
+  const missing = new Map();
+  store.sites.forEach((s) => {
+    const name = String(s.subcategory || '').trim();
+    if (!name) return;
+    const key = `${catIdOf(s)}|${name}`;
+    if (exists.has(key) || missing.has(key)) return;
+    missing.set(key, { name, category: catIdOf(s) });
+  });
+  if (!missing.size) {
+    subSynced = true;
+    return;
+  }
+  subSynced = true;
+  [...missing.values()].forEach((m) => {
+    api.createSubcategory(m)
+      .then((created) => store.subcats.push(created))
+      .catch(() => { /* 已存在或接口未就绪,忽略 */ });
+  });
+}
+function openAddSub(cat) {
+  Object.assign(subForm, { _id: '', name: '', categoryId: cat._id });
+  subModalOpen.value = true;
+}
+function openEditSub(sub) {
+  Object.assign(subForm, { _id: sub._id, name: sub.name, categoryId: String(sub.category) });
+  subModalOpen.value = true;
+}
+async function saveSub() {
+  const name = subForm.name.trim();
+  if (!name) return showToast('请填写二级分类名称');
+  try {
+    if (subForm._id) {
+      const old = store.subcats.find((x) => x._id === subForm._id);
+      const updated = await api.updateSubcategory(subForm._id, { name });
+      const i = store.subcats.findIndex((x) => x._id === updated._id);
+      if (i !== -1) store.subcats[i] = updated;
+      // 站点上的二级分类文本同步改名
+      if (old && old.name !== updated.name) {
+        store.sites.forEach((s) => {
+          if (catIdOf(s) === String(old.category) && s.subcategory === old.name) s.subcategory = updated.name;
+        });
+      }
+    } else {
+      const created = await api.createSubcategory({ name, category: subForm.categoryId });
+      store.subcats.push(created);
+    }
+    subModalOpen.value = false;
+    showToast('已保存');
+  } catch (e) {
+    showToast(e.status === 404 ? '二级分类接口未生效,请重启 Node 服务后再试' : e.message);
+  }
+}
+async function removeSub(sub) {
+  if (!(await confirmRef.value.confirm({
+    title: '删除二级分类',
+    message: `删除「${sub.name}」后,该分类下网站的二级分类会被清空(网站本身保留)。确定吗?`,
+    confirmText: '删除',
+    danger: true,
+  }))) return;
+  try {
+    await api.deleteSubcategory(sub._id);
+    store.subcats = store.subcats.filter((x) => x._id !== sub._id);
+    store.sites.forEach((s) => {
+      if (catIdOf(s) === String(sub.category) && s.subcategory === sub.name) s.subcategory = '';
+    });
+    showToast('已删除');
+  } catch (e) {
+    showToast(e.status === 404 ? '二级分类接口未生效,请重启 Node 服务后再试' : e.message);
+  }
+}
+
+/* ===== APP 推荐 CRUD ===== */
+const adminApps = ref([]);
+const appsLoaded = ref(false);
+const appModalOpen = ref(false);
+const appUploading = ref(false);
+const appForm = reactive({
+  _id: '', name: '', category: '', subcategory: '', icon: '', description: '', platform: 'android',
+  downloadUrl: '', version: '', size: '', tags: '', screenshots: [], orientation: 'portrait', enabled: true,
+});
+// 当前 APP 分类下可选的二级分类(目录 + 已用合并)
+const appSubOptionsOfCat = computed(() => appSubNamesOf(appForm.category));
+// 表单下拉选项:一级分类 / 二级分类 / 截图方向
+const appCatSelectOptions = computed(() =>
+  appCatOptions.value.map((n) => ({ value: n, label: n }))
+);
+const appSubSelectOptions = computed(() => [
+  { value: '', label: '（不设置二级分类）' },
+  ...appSubOptionsOfCat.value.map((n) => ({ value: n, label: n })),
+]);
+const ORIENTATION_OPTIONS = [
+  { value: 'portrait', label: '📱 竖屏截图' },
+  { value: 'landscape', label: '🖥️ 横屏截图' },
+];
+// 切换一级分类后,原来的二级分类若不属于新分类则清空
+watch(
+  () => appForm.category,
+  () => {
+    if (appForm.subcategory && !appSubOptionsOfCat.value.includes(appForm.subcategory)) {
+      appForm.subcategory = '';
+    }
+  }
+);
+// APP 分类(自由文本):列表里聚合出已有分类,支持筛选
+const appCatFilter = ref('');
+// APP 分类:目录 + 列表里实际用到的,合并(供筛选与表单提示)
+const appCatOptions = computed(() => {
+  const set = new Set(store.appCategories.map((c) => c.name));
+  adminApps.value.forEach((a) => {
+    if (a.category) set.add(a.category);
+  });
+  return [...set];
+});
+// 两级筛选:一级分类 / sub:<一级>|<二级>
+const appFilterCat = computed(() => {
+  const v = String(appCatFilter.value || '');
+  return v.startsWith('sub:') ? v.slice(4).split('|')[0] : v;
+});
+const appFilterSub = computed(() => {
+  const v = String(appCatFilter.value || '');
+  return v.startsWith('sub:') ? v.slice(4).split('|').slice(1).join('|') : '';
+});
+const appFilterOptions = computed(() => {
+  const out = [{ value: '', label: '📱 全部分类' }];
+  appCatOptions.value.forEach((name) => {
+    out.push({ value: name, label: name });
+    appSubNamesOf(name).forEach((s) => {
+      out.push({ value: `sub:${name}|${s}`, label: s, shortLabel: `${name} / ${s}`, sub: true });
+    });
+  });
+  return out;
+});
+const filteredApps = computed(() =>
+  adminApps.value.filter((a) => {
+    if (appFilterCat.value && a.category !== appFilterCat.value) return false;
+    if (appFilterSub.value && (a.subcategory || '') !== appFilterSub.value) return false;
+    return true;
+  })
+);
+const PLATFORM_OPTIONS = [
+  { value: 'android', label: '🤖 Android' },
+  { value: 'ios', label: '🍎 iOS' },
+  { value: 'both', label: '📱 Android / iOS' },
+];
+const PLATFORM_LABEL = { android: 'Android', ios: 'iOS', both: '通用' };
+
+const appsErr = ref('');
+async function loadApps() {
+  try {
+    adminApps.value = await api.apps(true);
+    appsErr.value = '';
+  } catch (e) {
+    appsErr.value = e.message;
+    showToast(e.message);
+  }
+}
+async function refreshStoreApps() {
+  try {
+    store.apps = await api.apps();
+  } catch { /* 静默 */ }
+}
+
+function openAddApp() {
+  Object.assign(appForm, {
+    _id: '', name: '',
+    category: appFilterCat.value || store.appCategories[0]?.name || 'APP 推荐',
+    subcategory: appFilterSub.value || '',
+    icon: '', description: '', platform: 'android',
+    downloadUrl: '', version: '', size: '', tags: '', screenshots: [], orientation: 'portrait', enabled: true,
+  });
+  appModalOpen.value = true;
+}
+function openEditApp(a) {
+  Object.assign(appForm, {
+    _id: a._id,
+    name: a.name,
+    category: a.category || '',
+    icon: a.icon || '',
+    description: a.description || '',
+    platform: a.platform || 'android',
+    downloadUrl: a.downloadUrl || '',
+    version: a.version || '',
+    size: a.size || '',
+    tags: (a.tags || []).join(', '),
+    screenshots: [...(a.screenshots || [])],
+    orientation: a.orientation === 'landscape' ? 'landscape' : 'portrait',
+    enabled: a.enabled !== false,
+  });
+  appModalOpen.value = true;
+}
+
+async function saveApp() {
+  if (!appForm.name.trim()) return showToast('请填写 APP 名称');
+  try {
+    const payload = {
+      name: appForm.name,
+      category: appForm.category,
+      subcategory: appForm.subcategory,
+      icon: appForm.icon,
+      description: appForm.description,
+      platform: appForm.platform,
+      downloadUrl: appForm.downloadUrl,
+      version: appForm.version,
+      size: appForm.size,
+      tags: tagsToArray(appForm.tags),
+      screenshots: [...appForm.screenshots],
+      orientation: appForm.orientation,
+      enabled: appForm.enabled,
+    };
+    if (appForm._id) {
+      const updated = await api.updateApp(appForm._id, payload);
+      const i = adminApps.value.findIndex((a) => a._id === updated._id);
+      if (i !== -1) adminApps.value[i] = updated;
+    } else {
+      const created = await api.createApp(payload);
+      adminApps.value.push(created);
+      pushLog({ kind: 'app', label: created.name, detail: `APP · ${PLATFORM_LABEL[created.platform] || 'Android'}`, ids: [created._id] });
+    }
+    // 自定义的 APP 分类 / 二级分类自动登记到目录,方便分类页管理与下次选择
+    const catName = String(appForm.category || '').trim();
+    const subName = String(appForm.subcategory || '').trim();
+    const knownCat = store.appCategories.find((c) => c.name === catName);
+    if (catName && !knownCat) {
+      api.createAppCategory({ name: catName })
+        .then((created) => {
+          store.appCategories.push(created);
+          if (subName) {
+            api.createAppSubcategory({ name: subName, category: created._id })
+              .then((s) => store.appSubcats.push(s))
+              .catch(() => {});
+          }
+        })
+        .catch(() => {});
+    } else if (knownCat && subName) {
+      const has = store.appSubcats.some(
+        (s) => String(s.category) === String(knownCat._id) && s.name === subName
+      );
+      if (!has) {
+        api.createAppSubcategory({ name: subName, category: knownCat._id })
+          .then((s) => store.appSubcats.push(s))
+          .catch(() => {});
+      }
+    }
+    appModalOpen.value = false;
+    showToast('已保存');
+    await refreshStoreApps();
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+async function removeApp(a) {
+  if (!(await confirmRef.value.confirm({
+    title: '删除 APP',
+    message: `确定删除「${a.name}」?该操作不可恢复。`,
+    confirmText: '删除',
+    danger: true,
+  }))) return;
+  try {
+    await api.deleteApp(a._id);
+    adminApps.value = adminApps.value.filter((x) => x._id !== a._id);
+    showToast('已删除');
+    await refreshStoreApps();
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+async function toggleAppEnabled(a) {
+  try {
+    const updated = await api.updateApp(a._id, { enabled: !a.enabled });
+    const i = adminApps.value.findIndex((x) => x._id === a._id);
+    if (i !== -1) adminApps.value[i] = updated;
+    await refreshStoreApps();
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+/* 运行截图:多选上传(逐张转 dataURL 后调用上传接口,返回服务器地址) */
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('图片读取失败'));
+    reader.readAsDataURL(file);
+  });
+}
+async function onPickAppShots(e) {
+  const files = [...(e.target.files || [])];
+  e.target.value = '';
+  if (!files.length) return;
+  appUploading.value = true;
+  let ok = 0;
+  try {
+    for (const f of files) {
+      if (!/^image\//i.test(f.type)) { showToast(`「${f.name}」不是图片,已跳过`); continue; }
+      if (f.size > 4 * 1024 * 1024) { showToast(`「${f.name}」超过 4MB,已跳过`); continue; }
+      const dataUrl = await fileToDataUrl(f);
+      const r = await api.uploadScreenshot(dataUrl);
+      appForm.screenshots.push(r.url);
+      ok++;
+    }
+    if (ok) showToast(`已上传 ${ok} 张截图`);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    appUploading.value = false;
+  }
+}
+function removeShot(i) {
+  appForm.screenshots.splice(i, 1);
+}
+function moveShot(i, step) {
+  const j = i + step;
+  const arr = appForm.screenshots;
+  if (j < 0 || j >= arr.length) return;
+  [arr[i], arr[j]] = [arr[j], arr[i]];
+}
+
+/* ===== APP 分类管理(与网站分类独立) ===== */
+const appCatModalOpen = ref(false);
+const appCatIconUploading = ref(false);
+const appCatForm = reactive({ _id: '', name: '', emoji: '📱', description: '', icon: '' });
+
+// 目录 + APP 实际用到的分类,合并展示(目录项带 _id,可重命名/删除)
+const appCatList = computed(() => {
+  const map = new Map();
+  store.appCategories.forEach((c) => map.set(c.name, { ...c }));
+  store.apps.forEach((a) => {
+    const n = String(a.category || '').trim();
+    if (n && !map.has(n)) map.set(n, { _id: '', name: n });
+  });
+  return [...map.values()];
+});
+function appCountOf(name) {
+  return store.apps.filter((a) => a.category === name).length;
+}
+
+function openAddAppCat() {
+  Object.assign(appCatForm, { _id: '', name: '', emoji: '📱', description: '', icon: '' });
+  appCatModalOpen.value = true;
+}
+function openEditAppCat(c) {
+  Object.assign(appCatForm, {
+    _id: c._id,
+    name: c.name,
+    emoji: c.emoji || '📱',
+    description: c.description || '',
+    icon: c.icon || '',
+  });
+  appCatModalOpen.value = true;
+}
+// 分类图标:支持直接填图片 URL,也可上传本地图片
+async function onPickAppCatIcon(e) {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  if (!/^image\//i.test(file.type)) return showToast('请选择图片文件');
+  if (file.size > 4 * 1024 * 1024) return showToast('图片不能超过 4MB');
+  appCatIconUploading.value = true;
+  try {
+    const dataUrl = await fileToDataUrl(file);
+    const r = await api.uploadScreenshot(dataUrl);
+    appCatForm.icon = r.url;
+    showToast('图标已上传');
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    appCatIconUploading.value = false;
+  }
+}
+
+async function saveAppCat() {
+  const name = appCatForm.name.trim();
+  if (!name) return showToast('请填写 APP 分类名称');
+  try {
+    if (appCatForm._id) {
+      const old = store.appCategories.find((x) => x._id === appCatForm._id);
+      const updated = await api.updateAppCategory(appCatForm._id, {
+        name,
+        emoji: appCatForm.emoji.trim() || '📱',
+        description: appCatForm.description.trim(),
+        icon: appCatForm.icon.trim(),
+      });
+      const i = store.appCategories.findIndex((x) => x._id === updated._id);
+      if (i !== -1) store.appCategories[i] = updated;
+      if (old && old.name !== updated.name) {
+        store.apps.forEach((a) => {
+          if (a.category === old.name) a.category = updated.name;
+        });
+      }
+    } else {
+      const created = await api.createAppCategory({
+        name,
+        emoji: appCatForm.emoji.trim() || '📱',
+        description: appCatForm.description.trim(),
+        icon: appCatForm.icon.trim(),
+      });
+      store.appCategories.push(created);
+    }
+    appCatModalOpen.value = false;
+    showToast('已保存');
+  } catch (e) {
+    showToast(e.status === 404 ? 'APP 分类接口未生效,请重启 Node 服务后再试' : e.message);
+  }
+}
+async function removeAppCat(c) {
+  if (!c._id) return showToast('该分类还没登记到目录,先点「重命名」保存一次即可管理');
+  if (!(await confirmRef.value.confirm({
+    title: '删除 APP 分类',
+    message: `删除「${c.name}」后,该分类下的 ${appCountOf(c.name)} 个 APP 会变为未分类(APP 本身保留)。确定吗?`,
+    confirmText: '删除',
+    danger: true,
+  }))) return;
+  try {
+    await api.deleteAppCategory(c._id);
+    store.appCategories = store.appCategories.filter((x) => x._id !== c._id);
+    store.apps.forEach((a) => {
+      if (a.category === c.name) a.category = '';
+    });
+    adminApps.value.forEach((a) => {
+      if (a.category === c.name) a.category = '';
+    });
+    showToast('已删除');
+  } catch (e) {
+    showToast(e.status === 404 ? 'APP 分类接口未生效,请重启 Node 服务后再试' : e.message);
+  }
+}
+
+/* ===== APP 二级分类管理 ===== */
+const appSubModalOpen = ref(false);
+const appSubForm = reactive({ _id: '', name: '', categoryId: '', categoryName: '' });
+
+function appCatOfName(name) {
+  return store.appCategories.find((c) => c.name === name);
+}
+// 某个 APP 一级分类下实际的二级分类(目录 + APP 已用的合并)
+function appSubNamesOf(catName) {
+  if (!catName) return [];
+  const cat = appCatOfName(catName);
+  const fromTable = cat
+    ? store.appSubcats.filter((s) => String(s.category) === String(cat._id)).map((s) => s.name)
+    : [];
+  const fromApps = store.apps.filter((a) => a.category === catName).map((a) => a.subcategory).filter(Boolean);
+  return [...new Set([...fromTable, ...fromApps])];
+}
+// 分类列表里展示:目录项(可管理) + APP 上已用但未登记的兜底项(_id 为空)
+function appSubPills(cat) {
+  const list = cat._id
+    ? store.appSubcats.filter((s) => String(s.category) === String(cat._id))
+    : [];
+  const names = new Set(list.map((s) => s.name));
+  store.apps
+    .filter((a) => a.category === cat.name)
+    .forEach((a) => {
+      const n = String(a.subcategory || '').trim();
+      if (!n || names.has(n)) return;
+      names.add(n);
+      list.push({ _id: '', name: n, category: cat._id || '', virtual: true });
+    });
+  return list;
+}
+
+// 打开分类页时补齐目录:先用 APP 实际数据登记一级分类,再登记二级分类
+let appSubSynced = false;
+async function syncAppSubcats() {
+  if (!store.isAdmin || !store.apps.length) return;
+  if (appSubSynced) return;
+  appSubSynced = true;
+  // 1) 一级分类:APP 上用到但目录里没有的
+  const catNames = [...new Set(store.apps.map((a) => a.category).filter(Boolean))];
+  for (const name of catNames) {
+    if (store.appCategories.some((c) => c.name === name)) continue;
+    try {
+      const created = await api.createAppCategory({ name });
+      store.appCategories.push(created);
+    } catch {
+      /* 已存在或接口未就绪 */
+    }
+  }
+  // 2) 二级分类:逐个一级分类补齐
+  for (const cat of store.appCategories) {
+    const existing = new Set(
+      store.appSubcats.filter((s) => String(s.category) === String(cat._id)).map((s) => s.name)
+    );
+    const used = [
+      ...new Set(
+        store.apps.filter((a) => a.category === cat.name).map((a) => a.subcategory).filter(Boolean)
+      ),
+    ];
+    for (const n of used) {
+      if (existing.has(n)) continue;
+      try {
+        const created = await api.createAppSubcategory({ name: n, category: cat._id });
+        store.appSubcats.push(created);
+      } catch {
+        /* 已存在或接口未就绪(需重启服务) */
+      }
+    }
+  }
+}
+
+function openAddAppSub(cat) {
+  if (!cat._id) return showToast('请先登记该 APP 分类(点「登记/改名」)后再添加二级分类');
+  Object.assign(appSubForm, { _id: '', name: '', categoryId: String(cat._id), categoryName: cat.name });
+  appSubModalOpen.value = true;
+}
+function openEditAppSub(sub, cat) {
+  if (!sub._id) {
+    return showToast('该二级分类还没登记到目录,请重启 Node 服务后会自动登记');
+  }
+  Object.assign(appSubForm, { _id: sub._id, name: sub.name, categoryId: String(sub.category), categoryName: cat.name });
+  appSubModalOpen.value = true;
+}
+async function saveAppSub() {
+  const name = appSubForm.name.trim();
+  if (!name) return showToast('请填写二级分类名称');
+  try {
+    if (appSubForm._id) {
+      const old = store.appSubcats.find((x) => x._id === appSubForm._id);
+      const updated = await api.updateAppSubcategory(appSubForm._id, { name });
+      const i = store.appSubcats.findIndex((x) => x._id === updated._id);
+      if (i !== -1) store.appSubcats[i] = updated;
+      if (old && old.name !== updated.name) {
+        store.apps.forEach((a) => {
+          if (a.category === appSubForm.categoryName && a.subcategory === old.name) a.subcategory = updated.name;
+        });
+        adminApps.value.forEach((a) => {
+          if (a.category === appSubForm.categoryName && a.subcategory === old.name) a.subcategory = updated.name;
+        });
+      }
+    } else {
+      const created = await api.createAppSubcategory({ name, category: appSubForm.categoryId });
+      store.appSubcats.push(created);
+    }
+    appSubModalOpen.value = false;
+    showToast('已保存');
+  } catch (e) {
+    showToast(e.status === 404 ? 'APP 二级分类接口未生效,请重启 Node 服务后再试' : e.message);
+  }
+}
+async function removeAppSub(sub, cat) {
+  if (!(await confirmRef.value.confirm({
+    title: '删除 APP 二级分类',
+    message: `删除「${sub.name}」后,该分类下 APP 的二级分类会被清空(APP 本身保留)。确定吗?`,
+    confirmText: '删除',
+    danger: true,
+  }))) return;
+  try {
+    await api.deleteAppSubcategory(sub._id);
+    store.appSubcats = store.appSubcats.filter((x) => x._id !== sub._id);
+    store.apps.forEach((a) => {
+      if (a.category === cat.name && a.subcategory === sub.name) a.subcategory = '';
+    });
+    adminApps.value.forEach((a) => {
+      if (a.category === cat.name && a.subcategory === sub.name) a.subcategory = '';
+    });
+    showToast('已删除');
+  } catch (e) {
+    showToast(e.status === 404 ? 'APP 二级分类接口未生效,请重启 Node 服务后再试' : e.message);
   }
 }
 
@@ -1056,8 +1823,8 @@ async function clearAllDupCatSites() {
 
 /* ===== 添加记录与回撤 ===== */
 const undoingId = ref('');
-const LOG_ICON = { site: '🌐', cat: '📂', ad: '📢', import: '📥' };
-const LOG_KIND = { site: '网站', cat: '分类', ad: '广告', import: '书签导入' };
+const LOG_ICON = { site: '🌐', cat: '📂', ad: '📢', app: '📱', import: '📥' };
+const LOG_KIND = { site: '网站', cat: '分类', ad: '广告', app: 'APP', import: '书签导入' };
 
 function fmtTs(ts) {
   const d = new Date(ts);
@@ -1087,6 +1854,8 @@ async function undoLog(rec) {
       for (const id of rec.ids) await run(() => api.deleteSite(id));
     } else if (rec.kind === 'ad') {
       for (const id of rec.ids) await run(() => api.deleteAd(id));
+    } else if (rec.kind === 'app') {
+      for (const id of rec.ids) await run(() => api.deleteApp(id));
     } else if (rec.kind === 'cat') {
       for (const id of rec.catIds) await run(() => api.deleteCategory(id));
     } else if (rec.kind === 'import') {
@@ -1147,7 +1916,7 @@ defineExpose({ openAddSite });
       </div>
 
       <div class="tabs">
-        <button v-for="t in [['sites','网站'],['cats','分类'],['ads','广告'],['import','导入'],['log','记录'],['account','账号']]" :key="t[0]"
+        <button v-for="t in [['sites','网站'],['cats','分类'],['ads','广告'],['apps','APP'],['import','导入'],['log','记录'],['account','账号']]" :key="t[0]"
           class="tab" :class="{ active: tab === t[0] }" @click="tab = t[0]">{{ t[1] }}</button>
       </div>
 
@@ -1158,7 +1927,7 @@ defineExpose({ openAddSite });
           <span class="hint bar-hint" title="同一分类内可拖拽 ⋮⋮ 调整网站顺序,首页卡片同步更新">
             同一分类内可拖拽 ⋮⋮ 调整网站顺序,首页卡片同步更新
           </span>
-          <button class="btn primary bar-add" @click="openAddSite()">＋ 添加网站</button>
+          <button class="btn primary bar-add" @click="openAddSite(filterCatId)">＋ 添加网站</button>
         </div>
         <div class="pane-body">
           <template v-for="group in groupedSites" :key="group.catId">
@@ -1180,6 +1949,7 @@ defineExpose({ openAddSite });
                 </span>
                 <div class="meta">
                   <b>{{ s.name }}</b>
+                  <span v-if="s.subcategory" class="sub-badge">{{ s.subcategory }}</span>
                   <span class="url">{{ s.url.replace(/^https?:\/\//, '') }}</span>
                 </div>
                 <div class="ops">
@@ -1197,33 +1967,74 @@ defineExpose({ openAddSite });
         </div>
       </div>
 
-      <!-- 分类 -->
+      <!-- 分类:网站分类 + APP 分类 同页展示 -->
       <div v-if="tab === 'cats'" class="pane">
         <div class="pane-head bar-head">
-          <span class="hint bar-hint" title="拖拽 ⋮⋮ 可调整分类顺序,首页侧栏同步更新">
-            拖拽 ⋮⋮ 可调整分类顺序,首页侧栏同步更新
+          <span class="hint bar-hint" title="网站分类与 APP 分类混排在一起,拖拽 ⋮⋮ 决定首页各区块的先后顺序;每行下方可维护二级分类">
+            网站分类 + APP 分类混排,拖拽 ⋮⋮ 决定首页区块顺序
           </span>
           <button class="btn primary bar-add" @click="openAddCat()">＋ 添加分类</button>
         </div>
         <div class="pane-body">
           <div class="list">
-            <div v-for="c in store.categories" :key="c._id" class="item cat-item"
-              data-drag-kind="cat" :data-drag-id="c._id"
-              :class="{ dragging: draggingId === c._id }"
-              @pointerdown="onRowPointerDown($event, 'cat', c)"
-            >
-              <span class="drag-handle" title="拖拽排序">⋮⋮</span>
-              <span class="cat-badge">{{ c.icon }}</span>
-              <div class="meta">
-                <b>{{ c.name }}</b>
-                <span class="url">{{ c.description || '—' }}</span>
+            <template v-for="s in homeSections" :key="s.key">
+              <div class="item" :class="[s.type === 'cat' ? 'cat-item' : 'app-cat-item', { dragging: draggingId === s.key }]"
+                data-drag-kind="layout" :data-drag-id="s.key"
+                @pointerdown="onRowPointerDown($event, 'layout', { _id: s.key })"
+              >
+                <span class="drag-handle" title="拖拽调整首页区块顺序">⋮⋮</span>
+                <span class="cat-badge">
+                  <template v-if="s.type === 'cat'">{{ s.cat.icon }}</template>
+                  <template v-else>
+                    <img v-if="s.meta.icon" :src="s.meta.icon" alt="" referrerpolicy="no-referrer" />
+                    <template v-else>{{ s.meta.emoji || '📱' }}</template>
+                  </template>
+                </span>
+                <div class="meta">
+                  <b>{{ s.type === 'cat' ? s.cat.name : s.name }}</b>
+                  <span class="url">
+                    <template v-if="s.type === 'cat'">{{ s.cat.description || '—' }}</template>
+                    <template v-else>
+                      {{ appCountOf(s.name) }} 个 APP<template v-if="s.meta.description"> · {{ s.meta.description }}</template>
+                    </template>
+                  </span>
+                </div>
+                <span class="cnt-badge">{{ s.type === 'cat' ? `${s.cat.siteCount || 0} 个网站` : 'APP 分类' }}</span>
+                <div class="ops">
+                  <button class="btn small" @click="s.type === 'cat' ? openEditCat(s.cat) : openEditAppCat(s.meta)">
+                    {{ s.type === 'cat' ? '编辑' : (s.meta._id ? '编辑' : '登记/改名') }}
+                  </button>
+                  <button v-if="s.type === 'cat' || s.meta._id" class="btn small danger"
+                    @click="s.type === 'cat' ? removeCat(s.cat) : removeAppCat(s.meta)">删除</button>
+                </div>
               </div>
-              <span class="cnt-badge">{{ c.siteCount }} 个网站</span>
-              <div class="ops">
-                <button class="btn small" @click="openEditCat(c)">编辑</button>
-                <button class="btn small danger" @click="removeCat(c)">删除</button>
+
+              <!-- 该分类下的二级分类:点击改名,× 删除,＋ 新增 -->
+              <div class="sub-line">
+                <span class="sub-line-label">二级分类</span>
+                <template v-if="s.type === 'cat'">
+                  <button
+                    v-for="sub in subsOf(s.cat._id)" :key="sub._id" class="sub-pill"
+                    :title="`点击重命名「${sub.name}」`" @click="openEditSub(sub)"
+                  >
+                    {{ sub.name }}<i class="x" title="删除该二级分类" @click.stop="removeSub(sub)">×</i>
+                  </button>
+                  <button class="sub-add" @click="openAddSub(s.cat)">＋ 添加二级分类</button>
+                </template>
+                <template v-else>
+                  <button
+                    v-for="sub in appSubPills(s.meta)" :key="sub.name" class="sub-pill"
+                    :class="{ virtual: sub.virtual }"
+                    :title="sub.virtual ? '尚未登记到目录(重启服务后自动登记)' : `点击重命名「${sub.name}」`"
+                    @click="openEditAppSub(sub, s.meta)"
+                  >
+                    {{ sub.name }}<i v-if="!sub.virtual" class="x" title="删除该二级分类" @click.stop="removeAppSub(sub, s.meta)">×</i>
+                  </button>
+                  <button class="sub-add" @click="openAddAppSub(s.meta)">＋ 添加二级分类</button>
+                </template>
               </div>
-            </div>
+            </template>
+            <div v-if="!homeSections.length" class="empty">还没有分类,点右上角「＋ 添加分类」创建</div>
           </div>
         </div>
       </div>
@@ -1265,6 +2076,54 @@ defineExpose({ openAddSite });
               </div>
             </div>
             <div v-if="!filteredAds.length" class="empty">当前分组暂无广告,点击上方按钮创建</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- APP 推荐 -->
+      <div v-if="tab === 'apps'" class="pane">
+        <div class="pane-head bar-head">
+          <SelectMenu v-model="appCatFilter" class="slim" :options="appFilterOptions" placeholder="全部分类" />
+          <span class="hint bar-hint" title="APP 分类可自定义(在表单里直接输入新分类名即可);支持上传多张运行截图">
+            APP 分类可自定义;支持多张运行截图,详情页可横向滚动查看
+          </span>
+          <button class="btn primary bar-add" @click="openAddApp()">＋ 添加 APP</button>
+        </div>
+        <div class="pane-body">
+          <div class="list">
+            <div v-for="a in filteredApps" :key="a._id" class="item app-row"
+              data-drag-kind="app" :data-drag-id="a._id"
+              :class="{ dragging: draggingId === a._id }"
+              @pointerdown="onRowPointerDown($event, 'app', a)"
+            >
+              <span class="drag-handle" title="拖拽排序">⋮⋮</span>
+              <span class="mini-thumb">
+                <img v-if="a.icon" :src="a.icon" alt="" referrerpolicy="no-referrer" />
+                <span v-else class="fb">{{ (a.name || '?').charAt(0).toUpperCase() }}</span>
+              </span>
+              <div class="meta">
+                <b>{{ a.name }}</b>
+                <span class="url">
+                  <em :class="a.subcategory || a.category ? 'app-cat' : 'app-cat none'">{{ a.subcategory || a.category || '未分类' }}</em>
+                  · {{ PLATFORM_LABEL[a.platform] || 'Android' }}<template v-if="a.version"> · v{{ a.version }}</template>
+                  · {{ (a.screenshots || []).length }} 张截图 · {{ a.clicks || 0 }} 次下载
+                </span>
+              </div>
+              <button class="btn small" :class="{ 'toggle-on': a.enabled, 'toggle-off': !a.enabled }" @click="toggleAppEnabled(a)">
+                {{ a.enabled ? '已上线' : '已停用' }}
+              </button>
+              <div class="ops">
+                <button class="btn small" @click="openEditApp(a)">编辑</button>
+                <button class="btn small danger" @click="removeApp(a)">删除</button>
+              </div>
+            </div>
+            <div v-if="appsErr" class="empty">
+              无法加载 APP 数据:{{ appsErr }}<br />
+              <span class="hint">如果是刚更新代码,请重启 Node 服务后再试</span>
+            </div>
+            <div v-else-if="!filteredApps.length" class="empty">
+              {{ adminApps.length ? '该分类下还没有 APP' : '还没有推荐 APP,点击右上角按钮添加' }}
+            </div>
           </div>
         </div>
       </div>
@@ -1461,6 +2320,23 @@ defineExpose({ openAddSite });
           <label>分类</label>
           <SelectMenu v-model="siteFormCat" :options="catOptions" placeholder="选择分类" />
         </div>
+        <div class="field">
+          <label>二级分类(可选,可自定义;同分类下会显示筛选标签)</label>
+          <div class="subcat-row">
+            <input v-model="siteForm.subcategory" class="input" list="site-sub-options" maxlength="30" placeholder="如:代码托管 / 包管理" />
+            <SelectMenu
+              v-if="subOptionsOfCat.length"
+              class="subcat-pick"
+              :model-value="''"
+              :options="subOptionsOfCat"
+              placeholder="选已有"
+              @update:model-value="(v) => (siteForm.subcategory = v)"
+            />
+          </div>
+          <datalist id="site-sub-options">
+            <option v-for="c in siteSubOptions" :key="c" :value="c" />
+          </datalist>
+        </div>
         <div class="actions">
           <button class="btn" @click="siteModalOpen = false">取消</button>
           <button class="btn primary" :disabled="!siteForm.name || !siteForm.url" @click="saveSite">保存</button>
@@ -1509,15 +2385,56 @@ defineExpose({ openAddSite });
   <div v-if="catModalOpen" class="overlay" @click.self="catModalOpen = false">
     <div class="modal">
       <h3>{{ catForm._id ? '编辑分类' : '添加分类' }}</h3>
-      <div class="field">
-        <label>图标(emoji)</label>
-        <input v-model="catForm.icon" class="input" maxlength="8" placeholder="📁" />
+
+      <!-- 新增时选择类型:网站分类 / APP 分类 -->
+      <div v-if="!catForm._id" class="field">
+        <label>分类类型</label>
+        <SelectMenu v-model="catFormType" :options="catFormTypeOptions" />
       </div>
-      <div class="field"><label>名称</label><input v-model="catForm.name" class="input" placeholder="分类名称" /></div>
-      <div class="field"><label>描述(可选)</label><input v-model="catForm.description" class="input" /></div>
+
+      <div class="row">
+        <div class="field" style="flex: 0 0 96px">
+          <label>图标</label>
+          <input v-model="catForm.icon" class="input" maxlength="8" :placeholder="catFormType === 'app' ? '📱' : '📁'" />
+        </div>
+        <div class="field" style="flex: 1; min-width: 0">
+          <label>名称</label>
+          <input v-model="catForm.name" class="input" maxlength="30" placeholder="分类名称" />
+        </div>
+      </div>
+
+      <div class="field">
+        <label>描述(可选)</label>
+        <input v-model="catForm.description" class="input" maxlength="100" placeholder="一句话说明" />
+      </div>
+
+      <!-- APP 分类支持上传图片图标(优先于 emoji 显示) -->
+      <div v-if="catFormType === 'app' && !catForm._id" class="field">
+        <label>图标图片(可选,填了优先显示图片)</label>
+        <div class="row icon-row">
+          <span class="icon-preview" :title="catForm.iconUrl || '未设置'">
+            <img v-if="catForm.iconUrl" :src="catForm.iconUrl" alt="" referrerpolicy="no-referrer" />
+            <span v-else class="ph">{{ catForm.icon || '📱' }}</span>
+          </span>
+          <input v-model="catForm.iconUrl" class="input" placeholder="https://…/icon.png" />
+          <label class="btn small" :class="{ disabled: catIconUploading }">
+            {{ catIconUploading ? '上传中…' : '上传' }}
+            <input type="file" accept="image/*" hidden :disabled="catIconUploading" @change="onPickCatIcon" />
+          </label>
+        </div>
+      </div>
+
+      <p class="hint">
+        {{ catForm._id
+          ? '修改网站分类的名称/图标/描述,首页侧栏同步更新'
+          : (catFormType === 'app'
+            ? 'APP 分类独立于网站分类,首页 APP 区块与 APP 表单的分类下拉都取自这里'
+            : '网站分类用于首页网站分组,创建后可在列表里维护二级分类') }}
+      </p>
+
       <div class="actions">
         <button class="btn" @click="catModalOpen = false">取消</button>
-        <button class="btn primary" :disabled="!catForm.name" @click="saveCat">保存</button>
+        <button class="btn primary" :disabled="!catForm.name.trim()" @click="saveCat">保存</button>
       </div>
     </div>
   </div>
@@ -1620,6 +2537,184 @@ defineExpose({ openAddSite });
           </div>
           <div v-else class="ad-preview-empty">填写广告内容后,<br />这里会实时显示首页效果</div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 二级分类表单模态 -->
+  <div v-if="subModalOpen" class="overlay" @click.self="subModalOpen = false">
+    <div class="modal">
+      <h3>{{ subForm._id ? '重命名二级分类' : '添加二级分类' }}</h3>
+      <div class="field">
+        <label>名称(该分类下唯一)</label>
+        <input
+          v-model="subForm.name" class="input" maxlength="30"
+          placeholder="如:代码托管 / 包管理 / 算法刷题"
+          @keydown.enter="saveSub"
+        />
+      </div>
+      <p class="hint">添加后可在「网站」编辑里选择;重命名会同步更新已有网站的二级分类。</p>
+      <div class="actions">
+        <button class="btn" @click="subModalOpen = false">取消</button>
+        <button class="btn primary" :disabled="!subForm.name.trim()" @click="saveSub">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- APP 二级分类表单模态 -->
+  <div v-if="appSubModalOpen" class="overlay" @click.self="appSubModalOpen = false">
+    <div class="modal">
+      <h3>{{ appSubForm._id ? '重命名 APP 二级分类' : '添加 APP 二级分类' }}</h3>
+      <div class="field">
+        <label>所属分类</label>
+        <input class="input" :value="appSubForm.categoryName" readonly />
+      </div>
+      <div class="field">
+        <label>名称(同一级分类下唯一)</label>
+        <input
+          v-model="appSubForm.name" class="input" maxlength="30"
+          placeholder="如:笔记 / 修图 / 播放器"
+          @keydown.enter="saveAppSub"
+        />
+      </div>
+      <p class="hint">重命名会同步更新已有 APP 的二级分类。</p>
+      <div class="actions">
+        <button class="btn" @click="appSubModalOpen = false">取消</button>
+        <button class="btn primary" :disabled="!appSubForm.name.trim()" @click="saveAppSub">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- APP 分类表单模态 -->
+  <div v-if="appCatModalOpen" class="overlay" @click.self="appCatModalOpen = false">
+    <div class="modal">
+      <h3>{{ appCatForm._id ? '编辑 APP 分类' : '添加 APP 分类' }}</h3>
+      <div class="field">
+        <label>图标(emoji)</label>
+        <input v-model="appCatForm.emoji" class="input" maxlength="8" placeholder="📱" />
+      </div>
+      <div class="field">
+        <label>名称</label>
+        <input
+          v-model="appCatForm.name" class="input" maxlength="30"
+          placeholder="分类名称"
+          @keydown.enter="saveAppCat"
+        />
+      </div>
+      <div class="field">
+        <label>描述(可选)</label>
+        <input v-model="appCatForm.description" class="input" maxlength="100" placeholder="一句话说明这个分类" />
+      </div>
+      <div class="field">
+        <label>图标图片(可选,填了优先用图片;留空用上面的 emoji)</label>
+        <div class="row icon-row">
+          <span class="icon-preview" :title="appCatForm.icon || '未设置'">
+            <img v-if="appCatForm.icon" :key="appCatForm.icon" :src="appCatForm.icon" alt="" referrerpolicy="no-referrer" />
+            <span v-else class="ph">📱</span>
+          </span>
+          <input v-model="appCatForm.icon" class="input" placeholder="https://…/icon.png" />
+          <label class="btn" :class="{ disabled: appCatIconUploading }" title="上传本地图片(≤4MB)">
+            {{ appCatIconUploading ? '上传中…' : '上传' }}
+            <input type="file" accept="image/*" hidden :disabled="appCatIconUploading" @change="onPickAppCatIcon" />
+          </label>
+        </div>
+      </div>
+      <p class="hint">APP 分类独立于网站分类;重命名会同步更新已有 APP 的分类。</p>
+      <div class="actions">
+        <button class="btn" @click="appCatModalOpen = false">取消</button>
+        <button class="btn primary" :disabled="!appCatForm.name.trim()" @click="saveAppCat">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- APP 表单模态 -->
+  <div v-if="appModalOpen" class="overlay" @click.self="appModalOpen = false">
+    <div class="modal app-modal">
+      <h3>{{ appForm._id ? '编辑 APP' : '添加 APP' }}</h3>
+
+      <div class="field"><label>名称</label><input v-model="appForm.name" class="input" maxlength="60" placeholder="APP 名称" /></div>
+
+      <div class="row">
+        <div class="field" style="flex: 1; min-width: 0">
+          <label>分类</label>
+          <SelectMenu v-model="appForm.category" :options="appCatSelectOptions" placeholder="选择 APP 分类" />
+        </div>
+        <div class="field" style="flex: 1; min-width: 0">
+          <label>二级分类</label>
+          <SelectMenu
+            v-model="appForm.subcategory" :options="appSubSelectOptions"
+            :placeholder="appForm.category ? '选择二级分类' : '请先选择分类'"
+          />
+        </div>
+      </div>
+      <p class="hint" style="margin: -6px 0 2px">
+        分类 / 二级分类都在「分类 → APP 分类」里统一增删改;想新增请到那里操作
+      </p>
+
+      <div class="field">
+        <label>图标 URL(可选,留空显示名称首字)</label>
+        <div class="row icon-row">
+          <span class="icon-preview" :title="appForm.icon || '未设置'">
+            <img v-if="appForm.icon" :src="appForm.icon" alt="" referrerpolicy="no-referrer" />
+            <span v-else class="ph">📱</span>
+          </span>
+          <input v-model="appForm.icon" class="input" placeholder="https://…/icon.png" />
+        </div>
+      </div>
+
+      <div class="field">
+        <label>简介</label>
+        <textarea v-model="appForm.description" class="input" maxlength="500" placeholder="一句话介绍这个 APP"></textarea>
+      </div>
+
+      <div class="row">
+        <div class="field" style="flex: 1; min-width: 0">
+          <label>平台</label>
+          <SelectMenu v-model="appForm.platform" :options="PLATFORM_OPTIONS" />
+        </div>
+        <div class="field" style="flex: 1; min-width: 0"><label>版本</label><input v-model="appForm.version" class="input" placeholder="1.0.0" /></div>
+        <div class="field" style="flex: 1; min-width: 0"><label>大小</label><input v-model="appForm.size" class="input" placeholder="32MB" /></div>
+      </div>
+
+      <div class="field"><label>下载地址(可选)</label><input v-model="appForm.downloadUrl" class="input" placeholder="https://… 或应用商店链接" /></div>
+
+      <div class="field">
+        <label>标签(回车添加,最多 8 个)</label>
+        <TagInput v-model="appForm.tags" placeholder="输入标签后回车,如: 工具" />
+      </div>
+
+      <div class="field">
+        <label>运行截图(可多张,详情页横向滚动查看)</label>
+        <div class="row" style="margin-bottom: 8px">
+          <SelectMenu v-model="appForm.orientation" :options="ORIENTATION_OPTIONS" style="width: 180px" />
+          <span class="hint" style="margin: 0">截图方向决定详情页轮播的展示比例</span>
+        </div>
+        <div class="shot-grid">
+          <div v-for="(s, i) in appForm.screenshots" :key="s + i" class="shot-thumb">
+            <img :src="s" alt="" referrerpolicy="no-referrer" />
+            <div class="shot-ops">
+              <button class="mini" title="前移" :disabled="i === 0" @click="moveShot(i, -1)">←</button>
+              <button class="mini" title="后移" :disabled="i === appForm.screenshots.length - 1" @click="moveShot(i, 1)">→</button>
+              <button class="mini danger" title="移除" @click="removeShot(i)">✕</button>
+            </div>
+          </div>
+          <label class="shot-add" :class="{ disabled: appUploading }" title="可多选图片上传">
+            <span v-if="appUploading">上传中…</span>
+            <span v-else>＋<br />上传截图</span>
+            <input type="file" accept="image/*" multiple hidden :disabled="appUploading" @change="onPickAppShots" />
+          </label>
+        </div>
+        <p class="hint" style="margin-top: 6px">支持多选上传,单张 ≤ 4MB;保存后可在详情页滚动查看</p>
+      </div>
+
+      <label class="ad-enabled">
+        <input type="checkbox" v-model="appForm.enabled" />
+        在首页「APP 推荐」中展示
+      </label>
+
+      <div class="actions">
+        <button class="btn" @click="appModalOpen = false">取消</button>
+        <button class="btn primary" :disabled="!appForm.name.trim()" @click="saveApp">保存</button>
       </div>
     </div>
   </div>
@@ -1738,7 +2833,9 @@ h3 { margin: 0; }
   flex: none; width: 34px; height: 34px; border-radius: 10px;
   background: var(--accent-soft); font-size: 18px;
   display: flex; align-items: center; justify-content: center;
+  overflow: hidden;
 }
+.cat-badge img { width: 22px; height: 22px; object-fit: contain; }
 .cnt-badge {
   flex: none; font-size: 12px; color: var(--text-soft);
   background: var(--bg-soft); border-radius: 999px; padding: 4px 10px;
@@ -1746,6 +2843,10 @@ h3 { margin: 0; }
 .hint { font-size: 12.5px; color: var(--text-soft); }
 .meta b { flex: none; }
 .meta .url { flex: 1; min-width: 0; }
+.sub-badge {
+  flex: none; font-size: 11px; color: var(--accent);
+  background: var(--accent-soft); border-radius: 6px; padding: 1px 6px;
+}
 
 .mini-thumb {
   position: relative; flex: none;
@@ -1769,6 +2870,100 @@ h3 { margin: 0; }
 .ok { color: var(--ok); font-size: 13px; }
 .filebtn { display: inline-flex; cursor: pointer; }
 .filebtn.disabled { opacity: 0.6; pointer-events: none; }
+
+/* 分类页:类型切换分段控件 */
+.seg {
+  display: inline-flex; flex: none; padding: 3px; gap: 3px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--bg-soft);
+}
+.seg-btn {
+  border: none; background: transparent; color: var(--text-soft);
+  font-size: 12.5px; padding: 4px 10px; border-radius: 8px; cursor: pointer;
+  transition: all 0.15s; white-space: nowrap;
+}
+.seg-btn:hover { color: var(--accent); }
+.seg-btn.on {
+  color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent-2));
+}
+
+/* 分类列表里的二级分类管理 */
+.sub-line {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  padding: 2px 0 6px 34px; margin-top: -2px;
+}
+.sub-line-label { font-size: 11px; color: var(--text-soft); }
+.sub-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  border: 1px solid var(--border); background: var(--bg-soft); color: var(--accent);
+  border-radius: 999px; padding: 2px 8px; font-size: 11.5px; cursor: pointer;
+  transition: all 0.15s;
+}
+.sub-pill:hover { border-color: var(--accent); background: var(--accent-soft); }
+.sub-pill.virtual { opacity: 0.6; border-style: dashed; }
+.sub-pill .x { font-style: normal; color: var(--text-soft); }
+.sub-pill .x:hover { color: var(--danger); }
+.sub-add {
+  border: 1px dashed var(--border); background: transparent; color: var(--text-soft);
+  border-radius: 999px; padding: 2px 9px; font-size: 11.5px; cursor: pointer;
+  transition: all 0.15s;
+}
+.sub-add:hover { color: var(--accent); border-color: var(--accent); }
+
+/* 网站表单:二级分类输入 + 已有分类快捷选择 */
+.subcat-row { display: flex; gap: 8px; align-items: center; }
+.subcat-row .input { flex: 1; min-width: 0; }
+.subcat-row .subcat-pick { flex: none; width: 132px; }
+
+/* APP 推荐:表单与截图上传 */
+.app-modal { max-width: 620px; }
+.app-cat { font-style: normal; color: var(--accent); }
+.app-cat.none { color: var(--text-soft); }
+.shot-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.shot-thumb {
+  position: relative; width: 108px; height: 68px;
+  border-radius: 10px; overflow: hidden;
+  border: 1px solid var(--border); background: var(--bg-soft);
+}
+.shot-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.shot-ops {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  display: flex; gap: 3px; padding: 3px;
+  background: rgba(2, 6, 23, 0.6);
+}
+.shot-ops .mini {
+  flex: 1; border: none; border-radius: 5px; padding: 2px 0;
+  font-size: 10.5px; line-height: 1.4; color: #fff;
+  background: rgba(255, 255, 255, 0.18); cursor: pointer;
+}
+.shot-ops .mini:hover { background: rgba(255, 255, 255, 0.3); }
+.shot-ops .mini.danger { background: rgba(239, 68, 68, 0.78); }
+.shot-ops .mini:disabled { opacity: 0.35; cursor: not-allowed; }
+.shot-add {
+  width: 108px; height: 68px; flex: none;
+  display: flex; align-items: center; justify-content: center;
+  text-align: center; font-size: 12px; line-height: 1.4;
+  color: var(--text-soft); cursor: pointer;
+  border: 1px dashed var(--border); border-radius: 10px;
+  transition: all 0.15s;
+}
+.shot-add:hover { border-color: var(--accent); color: var(--accent); }
+.shot-add.disabled { opacity: 0.6; pointer-events: none; }
+
+/* 首页区块顺序(折叠区) */
+.mix-box {
+  margin-top: 18px; padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
+.mix-box > summary {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 13px; color: var(--text-soft); cursor: pointer;
+  list-style: none;
+}
+.mix-box > summary::-webkit-details-marker { display: none; }
+.mix-box > summary::before { content: '▸'; font-size: 11px; }
+.mix-box[open] > summary::before { content: '▾'; }
+.mix-box[open] > summary { color: var(--text); }
+.mix-box > summary em { font-style: normal; font-size: 12px; }
 
 /* 添加记录 */
 .log-ico { flex: none; font-size: 15px; }
