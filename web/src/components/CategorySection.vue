@@ -91,7 +91,10 @@ const cardItems = computed(() => {
   <!-- 搜索时隐藏无匹配的区块 -->
   <section v-if="cardItems.length || !store.keyword.trim()" :id="`cat-${category._id}`" class="section">
     <header class="head">
-      <span class="ic">{{ category.icon }}</span>
+      <span class="ic">
+        <img v-if="category.image" :src="category.image" alt="" class="ic-img" referrerpolicy="no-referrer" />
+        <template v-else>{{ category.icon }}</template>
+      </span>
       <h2>{{ category.name }}</h2>
       <span class="desc">{{ category.description }}</span>
     </header>
@@ -125,8 +128,21 @@ const cardItems = computed(() => {
   display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px;
 }
 .ic { font-size: 20px; }
+.ic-img { width: 22px; height: 22px; object-fit: contain; vertical-align: -4px; }
 h2 { margin: 0; font-size: 18px; }
 .desc { font-size: 13px; color: var(--text-soft); }
+
+@media (max-width: 640px) {
+  /* 吸顶:顶栏 + 分类 chips 的高度,跳转锚点不被遮挡 */
+  .section { scroll-margin-top: calc(var(--topbar-h, 0px) + 56px); }
+  .head { gap: 8px; margin-bottom: 10px; align-items: center; }
+  .ic { font-size: 17px; }
+  h2 { font-size: 16px; white-space: nowrap; }
+  .desc {
+    font-size: 11.5px; min-width: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+}
 
 /* 二级分类筛选 */
 .sub-row { display: flex; flex-wrap: wrap; gap: 7px; margin: -6px 0 12px; }

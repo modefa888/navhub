@@ -4,8 +4,10 @@ import { store, showToast, navigate } from '../store.js';
 import { api } from '../api.js';
 import { isLiked, toggleLikeLocal } from '../store.js';
 import { tagColor } from '../tagcolor.js';
+import { marked } from 'marked';
 import SiteCard from './SiteCard.vue';
 import AdZone from './AdZone.vue';
+import CommentSection from './CommentSection.vue';
 
 const props = defineProps({ site: { type: Object, required: true } });
 
@@ -44,6 +46,7 @@ watch(iconSrc, () => (iconOk.value = null));
 const category = computed(() =>
   store.categories.find((c) => c._id === (props.site.category?._id || props.site.category))
 );
+const detailsHtml = computed(() => (props.site.details ? marked.parse(props.site.details) : ''));
 
 // ===== 热度体系:浏览×1 + 跳转访问×2 + 点赞×5,与后端 /top 口径一致 =====
 const likeCount = ref(props.site.likes || 0);
@@ -298,9 +301,12 @@ async function copyLink() {
         </svg>
         返回
       </button>
-      <button v-if="category" class="cat-chip" :title="`查看「${category.name}」全部分类`" @click="goCategory">
-        <span class="cat-ic">{{ category.icon }}</span>{{ category.name }}
-      </button>
+      <!-- 面包屑:一级分类 / 二级分类,与 APP 详情页样式一致 -->
+      <span v-if="category" class="crumb">{{ category.name }}</span>
+      <template v-if="site.subcategory">
+        <span class="crumb-sep">/</span>
+        <span class="cat-chip sub">📁 {{ site.subcategory }}</span>
+      </template>
     </div>
 
     <div class="hero">
@@ -323,7 +329,11 @@ async function copyLink() {
         </div>
         <p class="desc">{{ site.description || '暂无简介' }}</p>
         <div class="meta">
-          <span v-if="category" class="tag">{{ category.icon }} {{ category.name }}</span>
+          <span v-if="category" class="tag">
+            <img v-if="category.image" :src="category.image" alt="" class="tag-ic" referrerpolicy="no-referrer" />
+            <template v-else>{{ category.icon }}</template>
+            {{ category.name }}
+          </span>
           <span v-if="site.subcategory" class="tag sub">{{ site.subcategory }}</span>
           <span
             v-for="t in site.tags || []" :key="t" class="tag site-tag"
@@ -334,6 +344,15 @@ async function copyLink() {
         </div>
       </div>
     </div>
+
+    <!-- Markdown 详情介绍 -->
+    <section v-if="detailsHtml" class="details-block">
+      <header class="sec-head">
+        <h2>网站详情</h2>
+        <span class="md-badge">Markdown</span>
+      </header>
+      <div class="md-body" v-html="detailsHtml"></div>
+    </section>
 
     <!-- 网站截图:有验证标记且未手动配置时,显示引导说明(访问按钮在下方操作区,不重复) -->
     <div v-if="needVerify && !site.screenshot" class="shot shot-verify">
@@ -414,6 +433,8 @@ async function copyLink() {
         <SiteCard v-for="s in related" :key="s._id" :site="s" />
       </div>
     </section>
+
+    <CommentSection target-type="site" :target-id="site._id" />
   </div>
     <aside class="side-ad"><AdZone position="detailR" keep-on-search /></aside>
   </div>
@@ -422,22 +443,30 @@ async function copyLink() {
 <style scoped>
 /* 详情页布局:宽屏时左右挂广告列(sticky),窄屏自动隐藏、内容居中 */
 .detail-wrap { display: flex; justify-content: center; gap: 20px; width: 100%; }
-.side-ad { display: none; flex: 1 1 0; max-width: 300px; min-width: 0; align-self: stretch; }
+.side-ad {
+  display: flex; align-items: flex-start; justify-content: center;
+  flex: 0 1 180px; max-width: 180px; min-width: 0; align-self: stretch;
+}
 .side-ad :deep(.ad-zone) {
   position: sticky; top: 86px;
+  width: 100%; max-width: 180px;
   display: flex; flex-direction: column; gap: 10px;
 }
-@media (min-width: 1420px) { .side-ad { display: block; } }
+@media (max-width: 900px) {
+  .detail-wrap { flex-wrap: wrap; gap: 12px; }
+  .detail { order: -1; flex: 1 1 100%; }
+  .side-ad { flex: 1 1 calc(50% - 6px); max-width: none; align-self: auto; }
+  .side-ad :deep(.ad-zone) { position: static; }
+}
 .detail { width: 100%; max-width: 960px; margin: 0 auto; padding: 26px 22px 40px; min-width: 0; }
 
 /* 导航行:返回按钮 + 分类标签(面包屑) */
-.nav-row { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; flex-wrap: wrap; }
+.nav-row { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
 .back-btn {
-  display: inline-flex; align-items: center; gap: 7px;
-  padding: 8px 16px 8px 13px; border-radius: 999px;
-  border: 1px solid var(--border); background: var(--card);
-  color: var(--text); font-size: 14px; font-weight: 500; cursor: pointer;
-  transition: color 0.2s, border-color 0.2s, box-shadow 0.2s;
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 6px 12px 6px 8px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--panel-solid); color: var(--text);
+  font-size: 13px; cursor: pointer; transition: all 0.2s;
 }
 .back-btn:hover {
   color: var(--accent); border-color: var(--accent);
@@ -446,15 +475,15 @@ async function copyLink() {
 .back-btn .arrow { transition: transform 0.2s; }
 .back-btn:hover .arrow { transform: translateX(-3px); }
 
+.crumb { font-size: 12.5px; color: var(--text-soft); }
+.crumb-sep { font-size: 12.5px; color: var(--text-soft); opacity: 0.7; }
 .cat-chip {
-  display: inline-flex; align-items: center; gap: 7px;
-  padding: 8px 14px; border-radius: 999px;
-  border: 1px solid transparent;
-  background: var(--accent-soft); color: var(--accent);
-  font-size: 14px; font-weight: 500; cursor: pointer;
-  transition: border-color 0.2s, transform 0.2s;
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 12px; border-radius: 999px;
+  border: 1px solid transparent; background: var(--accent-soft); color: var(--accent);
+  font-size: 13px; font-weight: 500;
 }
-.cat-chip:hover { border-color: var(--accent); transform: translateY(-1px); }
+.cat-chip.sub { color: var(--text-soft); background: var(--bg-soft); border-color: var(--border); }
 
 .hero {
   display: flex; gap: 20px; align-items: center;
@@ -502,8 +531,52 @@ async function copyLink() {
   background: var(--bg-soft); color: var(--text-soft);
 }
 .tag { background: var(--accent-soft); color: var(--accent); }
+.tag-ic { width: 13px; height: 13px; object-fit: contain; vertical-align: -2px; margin-right: 2px; }
 .tag.sub { background: var(--bg-soft); color: var(--accent); border: 1px dashed var(--accent-soft); }
 .site-tag { background: var(--bg-soft); color: var(--text-soft); font-weight: 500; }
+
+/* ===== Markdown 详情介绍 ===== */
+.details-block {
+  margin: 16px 0 20px; padding: 18px 22px;
+  border-radius: 18px; border: 1px solid var(--border);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 8%, var(--card)), var(--card));
+  box-shadow: var(--shadow); backdrop-filter: blur(8px);
+}
+.details-block .sec-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.details-block .sec-head h2 { margin: 0; font-size: 16px; }
+.md-badge {
+  font-size: 11px; padding: 2px 8px; border-radius: 6px;
+  background: var(--accent-soft); color: var(--accent);
+}
+.details-block :deep(.md-body) { font-size: 13.5px; line-height: 1.8; color: var(--text); }
+.details-block :deep(.md-body > :first-child) { margin-top: 0; }
+.details-block :deep(.md-body > :last-child) { margin-bottom: 0; }
+.details-block :deep(.md-body h2) {
+  font-size: 18px; margin: 18px 0 8px;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.details-block :deep(.md-body h3) { font-size: 15px; margin: 14px 0 6px; color: var(--accent); }
+.details-block :deep(.md-body p) { margin: 8px 0; }
+.details-block :deep(.md-body blockquote) {
+  margin: 10px 0; padding: 8px 14px;
+  border-left: 3px solid var(--accent); border-radius: 0 10px 10px 0;
+  background: var(--accent-soft); color: var(--text-soft);
+}
+.details-block :deep(.md-body ul) { margin: 8px 0; padding-left: 22px; }
+.details-block :deep(.md-body li) { margin: 4px 0; }
+.details-block :deep(.md-body li::marker) { color: var(--accent); }
+.details-block :deep(.md-body code) {
+  padding: 2px 6px; border-radius: 6px;
+  background: var(--bg-soft); color: var(--accent); font-size: 12.5px;
+}
+.details-block :deep(.md-body pre) { background: var(--bg-soft); padding: 12px; border-radius: 10px; overflow: auto; }
+.details-block :deep(.md-body a) { color: var(--accent); text-decoration: underline; }
+.details-block :deep(.md-body hr) { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
+.details-block :deep(.md-body strong) { color: var(--accent); }
+.details-block :deep(.md-body em) { color: var(--text-soft); }
+.details-block :deep(.md-body table) { width: 100%; border-collapse: collapse; }
+.details-block :deep(.md-body th, .md-body td) { border: 1px solid var(--border); padding: 6px 10px; }
 
 /* 网站截图大图 */
 .shot {

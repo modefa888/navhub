@@ -3,6 +3,17 @@ import { api, getToken, setToken } from './api.js';
 
 const THEME_KEY = 'navhub_theme';
 
+// 匿名访客标识:评论区用于关联本机点赞/身份,不采集个人信息
+const VISITOR_KEY = 'navhub_visitor_id';
+export function getVisitorId() {
+  let id = localStorage.getItem(VISITOR_KEY);
+  if (!id) {
+    id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(VISITOR_KEY, id);
+  }
+  return id;
+}
+
 /* ===== 我的收藏(纯浏览器本地,localStorage,与后端无关) ===== */
 const FAV_KEY = 'navhub_favs';
 const CUSTOM_FAV_KEY = 'navhub_custom_favs';
@@ -32,6 +43,7 @@ export const store = reactive({
   topSites: [],
   ads: [],               // 已上线的广告(按位置过滤渲染)
   apps: [],              // APP 推荐(已上线)
+  appsLoading: true,     // APP 列表是否加载中(详情页直达时避免先渲染首页)
   layout: { key: 'home', sections: [] }, // 首页区块顺序(网站分类 + APP 推荐混排)
   favIds: loadFavs(),    // 我的收藏(站点 id 或 local: 自定义收藏 id,浏览器本地,新收藏在前)
   customFavs: loadCustomFavs(), // 直接粘贴网址添加的本地收藏(站内可能没有)
@@ -93,7 +105,9 @@ export async function loadData(silent = false) {
     store.topSites = topSites;
     // 广告 / APP 推荐是辅助内容,拉取失败不阻塞主数据展示
     api.ads().then((ads) => (store.ads = ads)).catch(() => {});
-    api.apps().then((apps) => (store.apps = apps)).catch(() => {});
+    api.apps().then((apps) => (store.apps = apps)).catch(() => {}).finally(() => {
+      store.appsLoading = false;
+    });
     api.layout().then((l) => (store.layout = l)).catch(() => {});
     api.subcategories().then((list) => (store.subcats = list)).catch(() => {});
     api.appCategories().then((list) => (store.appCategories = list)).catch(() => {});
@@ -149,6 +163,23 @@ export function toggleLikeLocal(id) {
   else list.push(id);
   localStorage.setItem(LIKED_KEY, JSON.stringify(list));
   return i < 0; // 返回新的点赞状态:true=已赞
+}
+
+// 评论点赞状态本地去重(与站点点赞分开存储)
+const LIKED_COMMENT_KEY = 'navhub_liked_comments';
+function likedCommentList() {
+  try { return JSON.parse(localStorage.getItem(LIKED_COMMENT_KEY) || '[]'); } catch { return []; }
+}
+export function isCommentLiked(id) {
+  return likedCommentList().includes(id);
+}
+export function toggleCommentLikedLocal(id) {
+  const list = likedCommentList();
+  const i = list.indexOf(id);
+  if (i >= 0) list.splice(i, 1);
+  else list.push(id);
+  localStorage.setItem(LIKED_COMMENT_KEY, JSON.stringify(list));
+  return i < 0;
 }
 
 export function isFav(id) {
@@ -245,6 +276,8 @@ export const homeSections = computed(() => {
   };
   store.appCategories.forEach((c) => addAppName(c.name));
   store.apps.forEach((a) => addAppName(a.category));
+  // 真正的 APP 分类只可能是「分类目录里的」或「APP 正在用的」,其余都是历史残留
+  const knownAppNames = new Set(appNames);
 
   const out = [];
   const used = new Set();
@@ -264,7 +297,12 @@ export const homeSections = computed(() => {
 
   order.forEach((k) => {
     if (k === 'app') return pushAllApps();          // 兼容旧配置:一个 'app' 代表全部 APP 区块
-    if (k.startsWith('appcat:')) return pushApp(k.slice(7));
+    if (k.startsWith('appcat:')) {
+      // 分类改名/删除后,顺序里可能残留 appcat:旧名,跳过这些空壳区块
+      const name = k.slice(7);
+      if (knownAppNames.has(name)) pushApp(name);
+      return;
+    }
     const cat = catByKey.get(k);
     if (cat) pushCat(cat);
   });

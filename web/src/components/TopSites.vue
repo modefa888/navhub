@@ -22,4 +22,14 @@ import SiteCard from './SiteCard.vue';
 .ic { font-size: 20px; }
 h2 { margin: 0; font-size: 18px; }
 .desc { font-size: 13px; color: var(--text-soft); }
+
+@media (max-width: 640px) {
+  .head { gap: 8px; margin-bottom: 10px; align-items: center; }
+  .ic { font-size: 17px; }
+  h2 { font-size: 16px; white-space: nowrap; }
+  .desc {
+    font-size: 11.5px; min-width: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+}
 </style>

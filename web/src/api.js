@@ -102,6 +102,19 @@ export const api = {
   appLike: (id) => request(`/api/apps/${id}/like`, { method: 'POST' }),
   appUnlike: (id) => request(`/api/apps/${id}/like`, { method: 'DELETE' }),
 
+  // 公共评论区(网站详情页与 APP 详情页共用)
+  captcha: () => request('/api/captcha'),
+  verifyCaptcha: (id, code) => request('/api/captcha/verify', { method: 'POST', body: { id, code } }),
+  comments: (targetType, targetId) =>
+    request(`/api/comments?targetType=${encodeURIComponent(targetType)}&targetId=${encodeURIComponent(targetId)}`),
+  allComments: () => request('/api/comments/all'),
+  commentSettings: () => request('/api/comment-settings'),
+  saveCommentSettings: (body) => request('/api/comment-settings', { method: 'PUT', body }),
+  createComment: (body) => request('/api/comments', { method: 'POST', body }),
+  likeComment: (id, delta = 1) => request(`/api/comments/${id}/like`, { method: 'POST', body: { delta } }),
+  deleteComment: (id) => request(`/api/comments/${id}`, { method: 'DELETE' }),
+  setCommentStatus: (id, status) => request(`/api/comments/${id}/status`, { method: 'PATCH', body: { status } }),
+
   // 首页区块顺序(网站分类 + APP 推荐统一排序)
   layout: (key = 'home') => request(`/api/layout?key=${encodeURIComponent(key)}`),
   saveLayout: (body) => request('/api/layout', { method: 'PUT', body }),

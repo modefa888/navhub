@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, watch, nextTick } from 'vue';
+import { ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue';
 import { store, homeSections, applyTheme, toggleTheme, loadData, navigate } from './store.js';
 import SearchBar from './components/SearchBar.vue';
 import Sidebar from './components/Sidebar.vue';
@@ -18,6 +18,23 @@ import { api } from './api.js';
 import { computed } from 'vue';
 
 applyTheme();
+
+// 顶栏实际高度:移动端分类 chips 吸顶要贴在顶栏下方(顶栏 1~2 行高度会变,不能写死)
+const topbarEl = ref(null);
+const topbarH = ref(0);
+let topbarRO;
+watch(topbarEl, (el) => {
+  topbarRO?.disconnect();
+  topbarRO = null;
+  if (!el) {
+    topbarH.value = 0;
+    return;
+  }
+  topbarH.value = el.offsetHeight;
+  topbarRO = new ResizeObserver(() => { topbarH.value = el.offsetHeight; });
+  topbarRO.observe(el);
+}, { immediate: true });
+onBeforeUnmount(() => topbarRO?.disconnect());
 
 function scrollTop() {
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -203,8 +220,11 @@ const detailApp = computed(() => {
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'settings-mode': pathOnly === '/settings' }">
-  <header v-if="pathOnly !== '/settings'" class="topbar">
+  <div
+    class="app-shell" :class="{ 'settings-mode': pathOnly === '/settings' }"
+    :style="{ '--topbar-h': topbarH + 'px' }"
+  >
+  <header v-if="pathOnly !== '/settings'" ref="topbarEl" class="topbar">
     <div class="brand" @click="onBrandClick">
       <span class="logo">N</span>
       <span class="title">NavHub</span>
@@ -230,13 +250,18 @@ const detailApp = computed(() => {
       :class="{ active: store.activeCategoryId === (s.type === 'cat' ? s.cat._id : `appcat:${s.name}`) }"
       @click="jumpTo(s.type === 'cat' ? s.cat._id : `appcat:${s.name}`)"
     >
-      {{ s.type === 'cat' ? `${s.cat.icon} ${s.cat.name}` : `${s.meta.emoji || '📱'} ${s.name}` }}
+      <img
+        v-if="s.type === 'cat' && s.cat.image" :src="s.cat.image" alt=""
+        class="chip-ic" referrerpolicy="no-referrer"
+      />
+      <template v-else>{{ s.type === 'cat' ? `${s.cat.icon} ` : `${s.meta.emoji || '📱'} ` }}</template>
+      {{ s.type === 'cat' ? s.cat.name : s.name }}
     </button>
   </div>
 
   <!-- 加载骨架屏:详情页直达时用详情骨架,主页用主页骨架 -->
   <DetailSkeleton
-    v-if="store.loading && ((pathOnly.startsWith('/site/') && !detailSite) || (pathOnly.startsWith('/app/') && !detailApp))"
+    v-if="(store.loading && pathOnly.startsWith('/site/') && !detailSite) || (pathOnly.startsWith('/app/') && store.appsLoading && !detailApp)"
   />
 
   <SiteDetail v-else-if="detailSite" :site="detailSite" />
@@ -337,7 +362,7 @@ const detailApp = computed(() => {
   .layout { padding: 16px 14px; }
   .chips {
     display: flex; gap: 8px; overflow-x: auto; padding: 10px 14px;
-    position: sticky; top: 58px; z-index: 40;
+    position: sticky; top: var(--topbar-h, 58px); z-index: 40;
     background: var(--panel); backdrop-filter: blur(12px);
     border-bottom: 1px solid var(--border);
   }
@@ -345,6 +370,22 @@ const detailApp = computed(() => {
     flex: none; border: 1px solid var(--border); background: var(--panel-solid);
     border-radius: 999px; padding: 6px 13px; font-size: 13px; color: var(--text); cursor: pointer;
   }
+  .chip-ic { width: 14px; height: 14px; object-fit: contain; vertical-align: -2px; margin-right: 4px; }
   .chip.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+}
+
+/* 窄屏手机:收紧顶栏 / 分类 chips 不再吸顶(顶栏两行高度不固定,吸顶会盖住搜索框) */
+@media (max-width: 640px) {
+  .topbar { padding: 10px 12px; gap: 8px; }
+  .logo { width: 30px; height: 30px; border-radius: 9px; font-size: 16px; }
+  .title { font-size: 16px; }
+  .layout { padding: 12px 12px 4px; }
+  .chips {
+    padding: 8px 12px; gap: 6px;
+    scrollbar-width: none;
+  }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip { padding: 5px 11px; font-size: 12.5px; }
+  .foot { padding: 18px 0 24px; font-size: 11.5px; }
 }
 </style>

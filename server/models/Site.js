@@ -5,6 +5,7 @@ const siteSchema = new mongoose.Schema(
     name: { type: String, required: true, trim: true, maxlength: 60 },
     url: { type: String, required: true, trim: true, maxlength: 500 },
     description: { type: String, default: '', maxlength: 200 },
+    details: { type: String, default: '', maxlength: 10000 }, // Markdown 详情介绍
     icon: { type: String, default: '' }, // 图标 URL,为空时前端用首字母回退
     tags: { type: [String], default: [] }, // 标签,详情页展示并参与搜索,最多 8 个
     screenshot: { type: String, default: '', maxlength: 500 }, // 截图 URL,为空时详情页用截图服务自动生成

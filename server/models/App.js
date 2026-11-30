@@ -9,6 +9,7 @@ const appSchema = new mongoose.Schema(
     subcategory: { type: String, default: '', maxlength: 30 }, // APP 二级分类(挂在上面的分类下)
     icon: { type: String, default: '' },
     description: { type: String, default: '', maxlength: 500 },
+    details: { type: String, default: '', maxlength: 10000 }, // Markdown 详情介绍
     platform: { type: String, default: 'android' }, // android | ios | both
     downloadUrl: { type: String, default: '' },
     version: { type: String, default: '', maxlength: 30 },

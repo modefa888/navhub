@@ -6,7 +6,9 @@ import ConfirmDialog from './ConfirmDialog.vue';
 import AdZone from './AdZone.vue';
 import AdCard from './AdCard.vue';
 import SiteCard from './SiteCard.vue';
+import AppCard from './AppCard.vue';
 import TagInput from './TagInput.vue';
+import { marked } from 'marked';
 import { api } from '../api.js';
 import { tagColor } from '../tagcolor.js';
 import { oplog, pushLog, markUndone, clearLog } from '../oplog.js';
@@ -16,6 +18,192 @@ const emit = defineEmits(['close']);
 const props = defineProps({ page: { type: Boolean, default: false } });
 const tab = ref('sites');
 const filterCat = ref('');
+
+// 评论管理
+const comments = ref([]);
+const commentsLoading = ref(false);
+function commentTime(v) {
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('zh-CN', { hour12: false });
+}
+async function loadComments() {
+  commentsLoading.value = true;
+  try {
+    comments.value = await api.allComments();
+  } catch (e) {
+    showToast(e.message || '评论加载失败');
+  } finally {
+    commentsLoading.value = false;
+  }
+}
+watch(tab, (v) => { if (v === 'comments') loadComments(); });
+async function deleteComment(c) {
+  if (!(await confirmRef.value.confirm({
+    title: '删除评论',
+    message: `确定删除「${c.author}」在「${c.targetName}」的评论吗?该操作不可恢复。`,
+    confirmText: '删除',
+    danger: true,
+  }))) return;
+  try {
+    await api.deleteComment(c._id);
+    showToast('已删除');
+    await loadComments();
+  } catch (e) {
+    showToast(e.message || '删除失败');
+  }
+}
+
+const settingsOpen = ref(false);
+const settingsSaving = ref(false);
+const cmSettings = reactive({
+  enabled: true,
+  interval: 0,
+  keywordsText: '',
+  requireEmail: false,
+  maxLength: 200,
+  moderation: false,
+  blockLinks: true,
+  ipLimit: 0,
+});
+async function openCommentSettings() {
+  try {
+    const s = await api.commentSettings();
+    cmSettings.enabled = s.enabled !== false;
+    cmSettings.interval = s.interval || 0;
+    cmSettings.keywordsText = (s.keywords || []).join(', ');
+    cmSettings.requireEmail = s.requireEmail === true;
+    cmSettings.maxLength = s.maxLength || 200;
+    cmSettings.moderation = s.moderation === true;
+    cmSettings.blockLinks = s.blockLinks !== false;
+    cmSettings.ipLimit = s.ipLimit || 0;
+    settingsOpen.value = true;
+  } catch (e) {
+    showToast(e.message || '设置加载失败');
+  }
+}
+// 屏蔽词:拆分 / 去重 / 计数,并支持从 txt 词库一键导入
+const KW_LIMIT = 300;
+function parseKeywords(text) {
+  return [...new Set(
+    String(text || '')
+      .split(/[,，;；\s]+/)
+      .map((k) => k.trim())
+      .filter(Boolean)
+  )];
+}
+const keywordsCount = computed(() => parseKeywords(cmSettings.keywordsText).length);
+const importingKeywords = ref(false);
+// 词库文件预览(站内弹窗查看,不再跳浏览器打开原始 txt)
+const kwFileOpen = ref(false);
+const kwFileLoading = ref(false);
+const kwFileText = ref('');
+const kwFileWords = computed(() =>
+  kwFileText.value
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#'))
+);
+const kwFileLines = computed(() => kwFileText.value.split(/\r?\n/).length);
+async function openKeywordFile() {
+  kwFileOpen.value = true;
+  if (kwFileText.value) return;
+  kwFileLoading.value = true;
+  try {
+    const res = await fetch('/sensitive-words.txt', { cache: 'no-store' });
+    if (!res.ok) throw new Error('词库文件不存在(web/public/sensitive-words.txt)');
+    kwFileText.value = await res.text();
+  } catch (e) {
+    showToast(e.message || '读取词库失败');
+    kwFileOpen.value = false;
+  } finally {
+    kwFileLoading.value = false;
+  }
+}
+async function reloadKeywordFile() {
+  kwFileText.value = '';
+  await openKeywordFile();
+}
+async function copyKeywordFile() {
+  try {
+    await navigator.clipboard.writeText(kwFileText.value);
+    showToast('已复制词库全文');
+  } catch {
+    showToast('复制失败,请手动选择文本');
+  }
+}
+async function importKeywordLib() {
+  if (importingKeywords.value) return;
+  importingKeywords.value = true;
+  try {
+    const res = await fetch('/sensitive-words.txt', { cache: 'no-store' });
+    if (!res.ok) throw new Error('词库文件不存在(web/public/sensitive-words.txt)');
+    const text = await res.text();
+    const lib = text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('#'));
+    if (!lib.length) throw new Error('词库文件里没有有效词语');
+    const merged = [...new Set([...parseKeywords(cmSettings.keywordsText), ...lib])];
+    const kept = merged.slice(0, KW_LIMIT);
+    cmSettings.keywordsText = kept.join(', ');
+    showToast(
+      merged.length > KW_LIMIT
+        ? `词库共 ${lib.length} 个词,已按上限保留 ${KW_LIMIT} 个`
+        : `已导入 ${lib.length} 个词,当前共 ${kept.length} 个`
+    );
+  } catch (e) {
+    showToast(e.message || '导入失败');
+  } finally {
+    importingKeywords.value = false;
+  }
+}
+
+async function saveCommentSettings() {
+  settingsSaving.value = true;
+  try {
+    const keywords = String(cmSettings.keywordsText || '')
+      .split(/[,，;；\s]+/)
+      .map((k) => k.trim().slice(0, 30))
+      .filter(Boolean);
+    const saved = await api.saveCommentSettings({
+      enabled: cmSettings.enabled,
+      interval: cmSettings.interval,
+      keywords,
+      requireEmail: cmSettings.requireEmail,
+      maxLength: cmSettings.maxLength,
+      moderation: cmSettings.moderation,
+      blockLinks: cmSettings.blockLinks,
+      ipLimit: cmSettings.ipLimit,
+    });
+    cmSettings.maxLength = saved.maxLength;
+    cmSettings.ipLimit = saved.ipLimit;
+    settingsOpen.value = false;
+    showToast('评论设置已保存');
+  } catch (e) {
+    showToast(e.message || '保存失败');
+  } finally {
+    settingsSaving.value = false;
+  }
+}
+
+// 评论审核:待审核筛选 + 一键通过
+const cmOnlyPending = ref(false);
+const cmPendingCount = computed(() => comments.value.filter((c) => c.status === 'pending').length);
+const cmVisible = computed(() =>
+  cmOnlyPending.value ? comments.value.filter((c) => c.status === 'pending') : comments.value
+);
+async function approveComment(c) {
+  try {
+    const updated = await api.setCommentStatus(c._id, 'approved');
+    Object.assign(c, updated);
+    showToast('已通过审核');
+  } catch (e) {
+    showToast(e.message || '操作失败');
+  }
+}
+async function rejectComment(c) {
+  await deleteComment(c);
+}
 
 function onBackdrop() {
   if (!props.page) emit('close');
@@ -288,13 +476,9 @@ async function saveOrder(ctx) {
 }
 
 /* ===== 网站 CRUD ===== */
-const siteForm = reactive({ _id: '', name: '', url: '', description: '', icon: '', tags: '', screenshot: '', needVerify: false, categoryId: '', subcategory: '' });
+const siteForm = reactive({ _id: '', name: '', url: '', description: '', details: '', icon: '', tags: '', screenshot: '', needVerify: false, categoryId: '', subcategory: '' });
 const siteFormCat = ref('');
 const fetching = ref(false);
-// 已有二级分类,用于表单输入提示
-const siteSubOptions = computed(() => [
-  ...new Set(store.sites.map((s) => s.subcategory).filter(Boolean)),
-]);
 // 当前一级分类下已有的二级分类(目录 + 站点实际用到的,合并后可直接点选)
 const subOptionsOfCat = computed(() => {
   const catId = String(siteFormCat.value);
@@ -304,6 +488,17 @@ const subOptionsOfCat = computed(() => {
     .map((s) => s.subcategory)
     .filter(Boolean);
   return [...new Set([...fromTable, ...fromSites])].map((c) => ({ value: c, label: c }));
+});
+// 表单下拉:二级分类(带「不设置」选项,与 APP 编辑一致)
+const siteSubSelectOptions = computed(() => [
+  { value: '', label: '（不设置二级分类）' },
+  ...subOptionsOfCat.value,
+]);
+// 切换一级分类后,不属于新分类的二级分类自动清空
+watch(siteFormCat, () => {
+  if (siteForm.subcategory && !subOptionsOfCat.value.some((o) => o.value === siteForm.subcategory)) {
+    siteForm.subcategory = '';
+  }
 });
 
 // 标签输入串 → 数组(逗号/顿号/空格分隔,单个 ≤20 字,最多 8 个)
@@ -389,6 +584,7 @@ function syncSitePreview() {
     screenshot: siteForm.screenshot.trim() || (siteForm.needVerify || !url ? '' : mShotsUrl(url)),
     needVerify: siteForm.needVerify,
     category: siteFormCat.value,
+    subcategory: siteForm.subcategory,
     views: base?.views || 0,
     clicks: base?.clicks || 0,
     likes: base?.likes || 0,
@@ -396,13 +592,17 @@ function syncSitePreview() {
   };
 }
 watch(
-  () => [siteForm.name, siteForm.url, siteForm.description, siteForm.icon, siteForm.tags, siteForm.screenshot, siteForm.needVerify, siteFormCat.value].join('\u0000'),
+  () => [siteForm.name, siteForm.url, siteForm.description, siteForm.icon, siteForm.tags, siteForm.screenshot, siteForm.needVerify, siteForm.subcategory, siteFormCat.value].join('\u0000'),
   () => {
     clearTimeout(sitePreviewTimer);
     sitePreviewTimer = setTimeout(syncSitePreview, 300);
   }
 );
 const pvCat = computed(() => store.categories.find((c) => c._id === siteFormCat.value));
+// 详情介绍实时渲染(不走防抖,输入即预览)
+const sitePreviewDetails = computed(() =>
+  String(siteForm.details || '').trim() ? marked.parse(siteForm.details) : ''
+);
 const pvHost = computed(() => {
   try { return new URL(sitePreview.value?.url || '').hostname; } catch { return ''; }
 });
@@ -419,7 +619,7 @@ const previewSrc = computed(() => {
 watch([() => siteForm.icon, () => siteForm.url], () => (previewOk.value = null));
 
 function openAddSite(catId) {
-  Object.assign(siteForm, { _id: '', name: '', url: '', description: '', icon: '', tags: '', screenshot: '', needVerify: false, subcategory: '' });
+  Object.assign(siteForm, { _id: '', name: '', url: '', description: '', details: '', icon: '', tags: '', screenshot: '', needVerify: false, subcategory: '' });
   siteFormCat.value = catId || store.categories[0]?._id || '';
   syncSitePreview();
   siteModalOpen.value = true;
@@ -430,6 +630,7 @@ function openEditSite(site) {
     name: site.name,
     url: site.url,
     description: site.description,
+    details: site.details || '',
     icon: site.icon,
     tags: (site.tags || []).join(', '),
     screenshot: site.screenshot || '',
@@ -602,11 +803,14 @@ function openAddCat(type = 'site') {
 }
 function openEditCat(cat) {
   catFormType.value = 'site';
-  Object.assign(catForm, { _id: cat._id, name: cat.name, icon: cat.icon, description: cat.description, iconUrl: '' });
+  Object.assign(catForm, {
+    _id: cat._id, name: cat.name, icon: cat.icon, description: cat.description,
+    iconUrl: cat.image || '',
+  });
   catModalOpen.value = true;
 }
 
-// APP 分类图标:支持填图片 URL 或上传本地图片(网站分类只用 emoji)
+// 分类图标:支持填图片 URL 或上传本地图片(网站 / APP 分类通用)
 async function onPickCatIcon(e) {
   const file = e.target.files?.[0];
   e.target.value = '';
@@ -650,6 +854,7 @@ async function saveCat() {
       const created = await api.createCategory({
         name,
         icon: catForm.icon.trim() || '📁',
+        image: catForm.iconUrl.trim(),
         description: catForm.description.trim(),
       });
       store.categories.push({ ...created, siteCount: 0 });
@@ -734,15 +939,31 @@ function posLabel(a) {
   const name = c ? c.name : '首个分类';
   return a.type === 'card' ? `模拟卡片 · ${name}网格内` : `分类之间 · ${name}后`;
 }
-const posOptions = [
-  { value: 'banner', label: '⭐ 首页横幅(搜索框下方)' },
+// 广告位:先选页面(首页 / 详情页),再选该页面下的具体位置
+const AD_PAGE_OPTIONS = [
+  { value: 'home', label: '🏠 首页' },
+  { value: 'detail', label: '📄 详情页' },
+];
+const HOME_POS_OPTIONS = [
+  { value: 'banner', label: '⭐ 顶部横幅(搜索框下方)' },
   { value: 'inline', label: '📋 分类区块之间' },
   { value: 'sidebar', label: '🖥️ 侧边栏' },
   { value: 'footer', label: '⬇️ 页脚上方' },
-  { value: 'detail', label: '📄 详情页(同分类推荐上方)' },
-  { value: 'detailL', label: '⬅️ 详情页左侧(宽屏显示)' },
-  { value: 'detailR', label: '➡️ 详情页右侧(宽屏显示)' },
 ];
+const DETAIL_POS_OPTIONS = [
+  { value: 'detail', label: '📄 通栏(同分类推荐上方)' },
+  { value: 'detailL', label: '⬅️ 左侧(宽屏显示)' },
+  { value: 'detailR', label: '➡️ 右侧(宽屏显示)' },
+];
+// 页面切换:保留仍在当前页的广告位,否则落到该页第一个位置
+const adPage = computed({
+  get: () => (isDetailPos(adForm.position) ? 'detail' : 'home'),
+  set: (v) => {
+    const list = v === 'detail' ? DETAIL_POS_OPTIONS : HOME_POS_OPTIONS;
+    if (!list.some((o) => o.value === adForm.position)) adForm.position = list[0].value;
+  },
+});
+const adPosOptions = computed(() => (adPage.value === 'detail' ? DETAIL_POS_OPTIONS : HOME_POS_OPTIONS));
 const typeOptions = [
   { value: 'image', label: '图片 Banner' },
   { value: 'text', label: '文字/链接卡片' },
@@ -1002,7 +1223,7 @@ const appsLoaded = ref(false);
 const appModalOpen = ref(false);
 const appUploading = ref(false);
 const appForm = reactive({
-  _id: '', name: '', category: '', subcategory: '', icon: '', description: '', platform: 'android',
+  _id: '', name: '', category: '', subcategory: '', icon: '', description: '', details: '', platform: 'android',
   downloadUrl: '', version: '', size: '', tags: '', screenshots: [], orientation: 'portrait', enabled: true,
 });
 // 当前 APP 分类下可选的二级分类(目录 + 已用合并)
@@ -1071,6 +1292,93 @@ const PLATFORM_OPTIONS = [
 ];
 const PLATFORM_LABEL = { android: 'Android', ios: 'iOS', both: '通用' };
 
+// 右侧实时预览:与首页卡片 / 详情页同源,边填边看
+const appPreview = computed(() => ({
+  _id: appForm._id || 'pv-app',
+  name: appForm.name || 'APP 名称',
+  category: appForm.category,
+  subcategory: appForm.subcategory,
+  icon: String(appForm.icon || '').trim(),
+  description: appForm.description,
+  platform: appForm.platform,
+  version: String(appForm.version || '').replace(/^v/i, ''),
+  size: appForm.size,
+  tags: tagsToArray(appForm.tags),
+  screenshots: appForm.screenshots.filter(Boolean),
+  orientation: appForm.orientation,
+}));
+const appPreviewPlatform = computed(() => PLATFORM_LABEL[appForm.platform] || 'Android');
+const appPreviewDetails = computed(() =>
+  String(appForm.details || '').trim() ? marked.parse(appForm.details) : ''
+);
+
+/* ===== 悬浮 Markdown 编辑器(大字号、左编辑右预览) ===== */
+// 编辑对象:app = APP 详情介绍,site = 网站详情介绍
+const mdTarget = ref('app');
+const mdModalOpen = ref(false);
+const mdDraft = ref('');
+const mdTextarea = ref(null);
+const mdDraftHtml = computed(() =>
+  String(mdDraft.value || '').trim() ? marked.parse(mdDraft.value) : ''
+);
+const MD_SNIPPETS = [
+  { label: 'H2', title: '二级标题', before: '\n## ', after: '\n', placeholder: '标题' },
+  { label: 'H3', title: '三级标题', before: '\n### ', after: '\n', placeholder: '小标题' },
+  { label: 'B', title: '粗体', before: '**', after: '**', placeholder: '粗体文字' },
+  { label: 'I', title: '斜体', before: '*', after: '*', placeholder: '斜体文字' },
+  { label: '• 列表', title: '无序列表', before: '\n- ', after: '\n', placeholder: '列表项' },
+  { label: '❝ 引用', title: '引用块', before: '\n> ', after: '\n', placeholder: '引用内容' },
+  { label: '</> 代码', title: '行内代码', before: '`', after: '`', placeholder: 'code' },
+  { label: '🔗 链接', title: '超链接', before: '[', after: '](https://example.com)', placeholder: '链接文字' },
+  { label: '🖼 图片', title: '插入图片', before: '![', after: '](https://example.com/a.png)', placeholder: '图片描述' },
+];
+function openMdEditor(target = 'app') {
+  mdTarget.value = target === 'site' ? 'site' : 'app';
+  mdDraft.value = (mdTarget.value === 'site' ? siteForm.details : appForm.details) || '';
+  mdModalOpen.value = true;
+  nextTick(() => mdTextarea.value?.focus());
+}
+function applyMdEditor() {
+  if (mdTarget.value === 'site') siteForm.details = mdDraft.value;
+  else appForm.details = mdDraft.value;
+  mdModalOpen.value = false;
+  showToast('已写入详情介绍,记得点「保存」');
+}
+// Esc 关闭悬浮编辑器,Ctrl/⌘ + Enter 应用
+function onMdKeydown(e) {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    mdModalOpen.value = false;
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+    e.preventDefault();
+    applyMdEditor();
+  }
+}
+watch(mdModalOpen, (open) => {
+  if (open) window.addEventListener('keydown', onMdKeydown);
+  else window.removeEventListener('keydown', onMdKeydown);
+});
+// APP 弹窗关掉时,悬浮编辑器一并关闭
+watch(appModalOpen, (open) => {
+  if (!open) mdModalOpen.value = false;
+});
+onBeforeUnmount(() => window.removeEventListener('keydown', onMdKeydown));
+// 按光标位置插入 Markdown 片段,替换选中文本
+function insertMd(before, after = '', placeholder = '文本') {
+  const el = mdTextarea.value;
+  const start = el?.selectionStart ?? mdDraft.value.length;
+  const end = el?.selectionEnd ?? start;
+  const picked = mdDraft.value.slice(start, end) || placeholder;
+  mdDraft.value = mdDraft.value.slice(0, start) + before + picked + after + mdDraft.value.slice(end);
+  nextTick(() => {
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(start + before.length, start + before.length + picked.length);
+  });
+}
+
 const appsErr = ref('');
 async function loadApps() {
   try {
@@ -1092,7 +1400,7 @@ function openAddApp() {
     _id: '', name: '',
     category: appFilterCat.value || store.appCategories[0]?.name || 'APP 推荐',
     subcategory: appFilterSub.value || '',
-    icon: '', description: '', platform: 'android',
+    icon: '', description: '', details: '', platform: 'android',
     downloadUrl: '', version: '', size: '', tags: '', screenshots: [], orientation: 'portrait', enabled: true,
   });
   appModalOpen.value = true;
@@ -1104,6 +1412,7 @@ function openEditApp(a) {
     category: a.category || '',
     icon: a.icon || '',
     description: a.description || '',
+    details: a.details || '',
     platform: a.platform || 'android',
     downloadUrl: a.downloadUrl || '',
     version: a.version || '',
@@ -1916,7 +2225,7 @@ defineExpose({ openAddSite });
       </div>
 
       <div class="tabs">
-        <button v-for="t in [['sites','网站'],['cats','分类'],['ads','广告'],['apps','APP'],['import','导入'],['log','记录'],['account','账号']]" :key="t[0]"
+        <button v-for="t in [['sites','网站'],['cats','分类'],['ads','广告'],['apps','APP'],['comments','评论'],['import','导入'],['log','记录'],['account','账号']]" :key="t[0]"
           class="tab" :class="{ active: tab === t[0] }" @click="tab = t[0]">{{ t[1] }}</button>
       </div>
 
@@ -1984,7 +2293,10 @@ defineExpose({ openAddSite });
               >
                 <span class="drag-handle" title="拖拽调整首页区块顺序">⋮⋮</span>
                 <span class="cat-badge">
-                  <template v-if="s.type === 'cat'">{{ s.cat.icon }}</template>
+                  <template v-if="s.type === 'cat'">
+                    <img v-if="s.cat.image" :src="s.cat.image" alt="" referrerpolicy="no-referrer" />
+                    <template v-else>{{ s.cat.icon }}</template>
+                  </template>
                   <template v-else>
                     <img v-if="s.meta.icon" :src="s.meta.icon" alt="" referrerpolicy="no-referrer" />
                     <template v-else>{{ s.meta.emoji || '📱' }}</template>
@@ -2123,6 +2435,47 @@ defineExpose({ openAddSite });
             </div>
             <div v-else-if="!filteredApps.length" class="empty">
               {{ adminApps.length ? '该分类下还没有 APP' : '还没有推荐 APP,点击右上角按钮添加' }}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 评论管理 -->
+      <div v-if="tab === 'comments'" class="pane">
+        <div class="pane-head bar-head">
+          <span class="hint bar-hint">管理全站评论(含回复),可审核、删除不当内容</span>
+          <button
+            class="btn" :class="{ primary: cmOnlyPending }"
+            :disabled="!cmPendingCount"
+            @click="cmOnlyPending = !cmOnlyPending"
+          >待审核 {{ cmPendingCount }}</button>
+          <button class="btn" @click="openCommentSettings">⚙ 设置</button>
+          <button class="btn bar-add" @click="loadComments">↻ 刷新</button>
+        </div>
+        <div class="pane-body">
+          <div v-if="commentsLoading" class="cm-loading">评论加载中…</div>
+          <div v-else-if="!comments.length" class="empty">暂无评论</div>
+          <div v-else-if="!cmVisible.length" class="empty">没有待审核的评论</div>
+          <div v-else class="cm-list">
+            <div v-for="c in cmVisible" :key="c._id" class="cm-row" :class="{ 'cm-pending': c.status === 'pending' }">
+              <div class="cm-main">
+                <div class="cm-meta">
+                  <span class="cm-target">{{ c.targetType === 'site' ? '网站' : 'APP' }} · {{ c.targetName }}</span>
+                  <span class="cm-author">{{ c.author }}</span>
+                  <span v-if="c.replyTo" class="cm-reply">回复 @{{ c.replyTo }}</span>
+                  <span v-if="c.isAdmin" class="cm-admin">管理员</span>
+                  <span v-if="c.status === 'pending'" class="cm-pending-badge">待审核</span>
+                  <span v-if="c.email" class="cm-email" :title="c.email">✉ {{ c.email }}</span>
+                  <span v-if="c.ip" class="cm-ip" :title="c.ip">IP {{ c.ip }}</span>
+                  <span class="cm-time">{{ commentTime(c.createdAt) }}</span>
+                </div>
+                <p class="cm-content">{{ c.content }}</p>
+              </div>
+              <div class="cm-ops">
+                <button v-if="c.status === 'pending'" class="btn small primary" @click="approveComment(c)">通过</button>
+                <button v-if="c.status === 'pending'" class="btn small" @click="rejectComment(c)">驳回</button>
+                <button v-else class="btn danger small" @click="deleteComment(c)">删除</button>
+              </div>
             </div>
           </div>
         </div>
@@ -2275,11 +2628,29 @@ defineExpose({ openAddSite });
     </div>
   </div>
 
-  <!-- 网站表单模态(左侧表单 + 右侧实时预览) -->
-  <div v-if="siteModalOpen" class="overlay" @click.self="siteModalOpen = false">
+  <!-- 网站表单模态(左侧表单 + 右侧实时预览;点遮罩不关闭) -->
+  <div v-if="siteModalOpen" class="overlay">
     <div class="modal site-modal">
       <div class="site-form">
         <h3>{{ siteForm._id ? '编辑网站' : '添加网站' }}</h3>
+
+        <div class="row">
+          <div class="field" style="flex: 1; min-width: 0">
+            <label>分类</label>
+            <SelectMenu v-model="siteFormCat" :options="catOptions" placeholder="选择分类" />
+          </div>
+          <div class="field" style="flex: 1; min-width: 0">
+            <label>二级分类</label>
+            <SelectMenu
+              v-model="siteForm.subcategory" :options="siteSubSelectOptions"
+              :placeholder="siteFormCat ? '选择二级分类' : '请先选择分类'"
+            />
+          </div>
+        </div>
+        <p class="hint" style="margin: -6px 0 2px">
+          分类 / 二级分类都在「分类」标签里统一增删改;想新增请到那里操作
+        </p>
+
         <div class="field">
           <label>网址</label>
           <div class="row">
@@ -2289,6 +2660,20 @@ defineExpose({ openAddSite });
         </div>
         <div class="field"><label>名称</label><input v-model="siteForm.name" class="input" placeholder="网站名称" autocomplete="off" name="navhub-site-name" /></div>
         <div class="field"><label>描述</label><input v-model="siteForm.description" class="input" placeholder="一句话介绍(可选)" autocomplete="off" name="navhub-site-desc" /></div>
+        <div class="field">
+          <div class="label-row">
+            <label>详情介绍(Markdown,可选)</label>
+            <button type="button" class="btn small md-open-btn" @click="openMdEditor('site')">✎ 编辑器</button>
+          </div>
+          <textarea
+            v-model="siteForm.details" class="input" rows="6" maxlength="10000"
+            placeholder="支持 Markdown:## 标题、- 列表、> 引用、**粗体**、[链接](https://example.com)"
+            @dblclick="openMdEditor('site')"
+          />
+          <p class="hint" style="margin: 6px 0 0">
+            详情页「网站详情」区块会渲染这块内容;双击输入框也可打开编辑器
+          </p>
+        </div>
         <div class="field">
           <label>图标 URL(留空自动用站点 favicon)</label>
           <div class="row icon-row">
@@ -2316,27 +2701,6 @@ defineExpose({ openAddSite });
           <input type="checkbox" v-model="siteForm.needVerify" />
           该站点有访问验证(详情页显示「需自行查看」,跳过延迟检测与自动截图)
         </label>
-        <div class="field">
-          <label>分类</label>
-          <SelectMenu v-model="siteFormCat" :options="catOptions" placeholder="选择分类" />
-        </div>
-        <div class="field">
-          <label>二级分类(可选,可自定义;同分类下会显示筛选标签)</label>
-          <div class="subcat-row">
-            <input v-model="siteForm.subcategory" class="input" list="site-sub-options" maxlength="30" placeholder="如:代码托管 / 包管理" />
-            <SelectMenu
-              v-if="subOptionsOfCat.length"
-              class="subcat-pick"
-              :model-value="''"
-              :options="subOptionsOfCat"
-              placeholder="选已有"
-              @update:model-value="(v) => (siteForm.subcategory = v)"
-            />
-          </div>
-          <datalist id="site-sub-options">
-            <option v-for="c in siteSubOptions" :key="c" :value="c" />
-          </datalist>
-        </div>
         <div class="actions">
           <button class="btn" @click="siteModalOpen = false">取消</button>
           <button class="btn primary" :disabled="!siteForm.name || !siteForm.url" @click="saveSite">保存</button>
@@ -2360,15 +2724,27 @@ defineExpose({ openAddSite });
               <b>{{ sitePreview.name || '网站名称' }}</b>
               <i>{{ sitePreview.description || '暂无简介' }}</i>
               <div class="pv-meta">
-                <span v-if="pvCat" class="pv-chip accent">{{ pvCat.icon }} {{ pvCat.name }}</span>
+                <span v-if="pvCat" class="pv-chip accent">
+                  <img v-if="pvCat.image" :src="pvCat.image" alt="" class="pv-chip-ic" referrerpolicy="no-referrer" />
+                  <template v-else>{{ pvCat.icon }}</template>
+                  {{ pvCat.name }}
+                </span>
                 <span
                   v-for="t in sitePreview.tags" :key="t" class="pv-chip"
                   :style="{ color: tagColor(t), background: `color-mix(in srgb, ${tagColor(t)} 13%, transparent)` }"
                 >{{ t }}</span>
+                <span v-if="sitePreview.subcategory" class="pv-chip">{{ sitePreview.subcategory }}</span>
                 <span class="pv-chip">🔗 {{ pvHost }}</span>
               </div>
             </div>
           </div>
+
+          <template v-if="sitePreviewDetails">
+            <div class="pv-cap">网站详情(Markdown)</div>
+            <div class="pv-md md-doc" v-html="sitePreviewDetails"></div>
+          </template>
+          <div v-else class="pv-noshot">填写「详情介绍」后,这里会实时渲染 Markdown</div>
+
           <div v-if="sitePreview.needVerify && !sitePreview.screenshot" class="pv-shot pv-noshot" style="text-align: center; padding: 14px 10px;">
             🔒 该站点有访问验证<br />详情页显示「需自行查看」引导卡片
           </div>
@@ -2376,13 +2752,14 @@ defineExpose({ openAddSite });
             <img :src="sitePreview.screenshot" alt="网站截图" @error="pvShotOk = false" />
           </div>
           <div v-else-if="!sitePreview.screenshot && !pvShotOk" class="pv-noshot">截图服务暂不可用,已隐藏</div>
+          <div v-else-if="!sitePreview.screenshot" class="pv-noshot">留空时详情页会自动生成站点截图</div>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- 分类表单模态 -->
-  <div v-if="catModalOpen" class="overlay" @click.self="catModalOpen = false">
+  <!-- 分类表单模态(点遮罩不关闭) -->
+  <div v-if="catModalOpen" class="overlay">
     <div class="modal">
       <h3>{{ catForm._id ? '编辑分类' : '添加分类' }}</h3>
 
@@ -2408,13 +2785,13 @@ defineExpose({ openAddSite });
         <input v-model="catForm.description" class="input" maxlength="100" placeholder="一句话说明" />
       </div>
 
-      <!-- APP 分类支持上传图片图标(优先于 emoji 显示) -->
-      <div v-if="catFormType === 'app' && !catForm._id" class="field">
-        <label>图标图片(可选,填了优先显示图片)</label>
+      <!-- 网站 / APP 分类都支持上传图片图标(优先于 emoji 显示) -->
+      <div class="field">
+        <label>图标图片(可选,填了优先显示图片;留空用上面的 emoji)</label>
         <div class="row icon-row">
           <span class="icon-preview" :title="catForm.iconUrl || '未设置'">
-            <img v-if="catForm.iconUrl" :src="catForm.iconUrl" alt="" referrerpolicy="no-referrer" />
-            <span v-else class="ph">{{ catForm.icon || '📱' }}</span>
+            <img v-if="catForm.iconUrl" :key="catForm.iconUrl" :src="catForm.iconUrl" alt="" referrerpolicy="no-referrer" />
+            <span v-else class="ph">{{ catForm.icon || '📁' }}</span>
           </span>
           <input v-model="catForm.iconUrl" class="input" placeholder="https://…/icon.png" />
           <label class="btn small" :class="{ disabled: catIconUploading }">
@@ -2439,13 +2816,22 @@ defineExpose({ openAddSite });
     </div>
   </div>
 
-  <!-- 广告表单模态(左侧表单 + 右侧实时效果图) -->
-  <div v-if="adModalOpen" class="overlay" @click.self="adModalOpen = false">
+  <!-- 广告表单模态(左侧表单 + 右侧实时效果图;点遮罩不关闭) -->
+  <div v-if="adModalOpen" class="overlay">
     <div class="modal ad-modal">
       <div class="ad-form">
         <h3>{{ adForm._id ? '编辑广告' : '添加广告' }}</h3>
         <div class="field"><label>名称(仅备注,不对外显示)</label><input v-model="adForm.name" class="input" placeholder="如:首页横幅-推广A" /></div>
-        <div class="field"><label>显示位置</label><SelectMenu v-model="adForm.position" :options="posOptions" /></div>
+        <div class="row" style="margin-bottom: 0; align-items: flex-start">
+          <div class="field" style="flex: 1; min-width: 0">
+            <label>显示页面</label>
+            <SelectMenu v-model="adPage" :options="AD_PAGE_OPTIONS" />
+          </div>
+          <div class="field" style="flex: 1; min-width: 0">
+            <label>显示位置</label>
+            <SelectMenu v-model="adForm.position" :options="adPosOptions" />
+          </div>
+        </div>
         <div class="field" v-if="adForm.position === 'inline'">
           <label>{{ adForm.type === 'card' ? '插入到哪个分类的卡片网格中' : '插入在哪个分类之后' }}</label>
           <SelectMenu v-model="adForm.afterCategory" :options="catOptions" placeholder="选择分类" />
@@ -2522,7 +2908,9 @@ defineExpose({ openAddSite });
       <div class="ad-preview">
         <div class="ad-preview-head">
           实时预览
-          <span class="ad-preview-pos">{{ POS_LABEL[adForm.position] }}</span>
+          <span class="ad-preview-pos">
+            {{ adPage === 'detail' ? '详情页' : '首页' }} · {{ POS_LABEL[adForm.position] }}
+          </span>
         </div>
         <div class="ad-preview-stage" :class="adForm.position" ref="stageWrap">
           <div
@@ -2541,8 +2929,8 @@ defineExpose({ openAddSite });
     </div>
   </div>
 
-  <!-- 二级分类表单模态 -->
-  <div v-if="subModalOpen" class="overlay" @click.self="subModalOpen = false">
+  <!-- 二级分类表单模态(点遮罩不关闭) -->
+  <div v-if="subModalOpen" class="overlay">
     <div class="modal">
       <h3>{{ subForm._id ? '重命名二级分类' : '添加二级分类' }}</h3>
       <div class="field">
@@ -2561,8 +2949,8 @@ defineExpose({ openAddSite });
     </div>
   </div>
 
-  <!-- APP 二级分类表单模态 -->
-  <div v-if="appSubModalOpen" class="overlay" @click.self="appSubModalOpen = false">
+  <!-- APP 二级分类表单模态(点遮罩不关闭) -->
+  <div v-if="appSubModalOpen" class="overlay">
     <div class="modal">
       <h3>{{ appSubForm._id ? '重命名 APP 二级分类' : '添加 APP 二级分类' }}</h3>
       <div class="field">
@@ -2585,40 +2973,46 @@ defineExpose({ openAddSite });
     </div>
   </div>
 
-  <!-- APP 分类表单模态 -->
-  <div v-if="appCatModalOpen" class="overlay" @click.self="appCatModalOpen = false">
+  <!-- APP 分类表单模态(点遮罩不关闭) -->
+  <div v-if="appCatModalOpen" class="overlay">
     <div class="modal">
       <h3>{{ appCatForm._id ? '编辑 APP 分类' : '添加 APP 分类' }}</h3>
-      <div class="field">
-        <label>图标(emoji)</label>
-        <input v-model="appCatForm.emoji" class="input" maxlength="8" placeholder="📱" />
+
+      <div class="row">
+        <div class="field" style="flex: 0 0 96px">
+          <label>图标</label>
+          <input v-model="appCatForm.emoji" class="input" maxlength="8" placeholder="📱" />
+        </div>
+        <div class="field" style="flex: 1; min-width: 0">
+          <label>名称</label>
+          <input
+            v-model="appCatForm.name" class="input" maxlength="30"
+            placeholder="分类名称"
+            @keydown.enter="saveAppCat"
+          />
+        </div>
       </div>
-      <div class="field">
-        <label>名称</label>
-        <input
-          v-model="appCatForm.name" class="input" maxlength="30"
-          placeholder="分类名称"
-          @keydown.enter="saveAppCat"
-        />
-      </div>
+
       <div class="field">
         <label>描述(可选)</label>
-        <input v-model="appCatForm.description" class="input" maxlength="100" placeholder="一句话说明这个分类" />
+        <input v-model="appCatForm.description" class="input" maxlength="100" placeholder="一句话说明" />
       </div>
+
       <div class="field">
-        <label>图标图片(可选,填了优先用图片;留空用上面的 emoji)</label>
+        <label>图标图片(可选,填了优先显示图片;留空用上面的 emoji)</label>
         <div class="row icon-row">
           <span class="icon-preview" :title="appCatForm.icon || '未设置'">
             <img v-if="appCatForm.icon" :key="appCatForm.icon" :src="appCatForm.icon" alt="" referrerpolicy="no-referrer" />
-            <span v-else class="ph">📱</span>
+            <span v-else class="ph">{{ appCatForm.emoji || '📱' }}</span>
           </span>
           <input v-model="appCatForm.icon" class="input" placeholder="https://…/icon.png" />
-          <label class="btn" :class="{ disabled: appCatIconUploading }" title="上传本地图片(≤4MB)">
+          <label class="btn small" :class="{ disabled: appCatIconUploading }" title="上传本地图片(≤4MB)">
             {{ appCatIconUploading ? '上传中…' : '上传' }}
             <input type="file" accept="image/*" hidden :disabled="appCatIconUploading" @change="onPickAppCatIcon" />
           </label>
         </div>
       </div>
+
       <p class="hint">APP 分类独立于网站分类;重命名会同步更新已有 APP 的分类。</p>
       <div class="actions">
         <button class="btn" @click="appCatModalOpen = false">取消</button>
@@ -2627,97 +3021,289 @@ defineExpose({ openAddSite });
     </div>
   </div>
 
-  <!-- APP 表单模态 -->
-  <div v-if="appModalOpen" class="overlay" @click.self="appModalOpen = false">
+  <!-- APP 表单模态(左侧表单 + 右侧实时预览;点遮罩不关闭,避免误触丢内容) -->
+  <div v-if="appModalOpen" class="overlay">
     <div class="modal app-modal">
-      <h3>{{ appForm._id ? '编辑 APP' : '添加 APP' }}</h3>
+      <div class="app-form">
+        <h3>{{ appForm._id ? '编辑 APP' : '添加 APP' }}</h3>
 
-      <div class="field"><label>名称</label><input v-model="appForm.name" class="input" maxlength="60" placeholder="APP 名称" /></div>
+        <div class="field"><label>名称</label><input v-model="appForm.name" class="input" maxlength="60" placeholder="APP 名称" /></div>
 
-      <div class="row">
-        <div class="field" style="flex: 1; min-width: 0">
-          <label>分类</label>
-          <SelectMenu v-model="appForm.category" :options="appCatSelectOptions" placeholder="选择 APP 分类" />
+        <div class="row">
+          <div class="field" style="flex: 1; min-width: 0">
+            <label>分类</label>
+            <SelectMenu v-model="appForm.category" :options="appCatSelectOptions" placeholder="选择 APP 分类" />
+          </div>
+          <div class="field" style="flex: 1; min-width: 0">
+            <label>二级分类</label>
+            <SelectMenu
+              v-model="appForm.subcategory" :options="appSubSelectOptions"
+              :placeholder="appForm.category ? '选择二级分类' : '请先选择分类'"
+            />
+          </div>
         </div>
-        <div class="field" style="flex: 1; min-width: 0">
-          <label>二级分类</label>
-          <SelectMenu
-            v-model="appForm.subcategory" :options="appSubSelectOptions"
-            :placeholder="appForm.category ? '选择二级分类' : '请先选择分类'"
+        <p class="hint" style="margin: -6px 0 2px">
+          分类 / 二级分类都在「分类 → APP 分类」里统一增删改;想新增请到那里操作
+        </p>
+
+        <div class="field">
+          <label>图标 URL(可选,留空显示名称首字)</label>
+          <div class="row icon-row">
+            <span class="icon-preview" :title="appForm.icon || '未设置'">
+              <img v-if="appForm.icon" :src="appForm.icon" alt="" referrerpolicy="no-referrer" />
+              <span v-else class="ph">📱</span>
+            </span>
+            <input v-model="appForm.icon" class="input" placeholder="https://…/icon.png" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label>简介</label>
+          <textarea v-model="appForm.description" class="input" maxlength="500" placeholder="一句话介绍这个 APP"></textarea>
+        </div>
+
+        <div class="field">
+          <div class="label-row">
+            <label>详情介绍(Markdown,可选)</label>
+            <button type="button" class="btn small md-open-btn" @click="openMdEditor('app')">✎ 编辑器</button>
+          </div>
+          <textarea
+            v-model="appForm.details" class="input" rows="6" maxlength="10000"
+            placeholder="支持 Markdown:## 标题、- 列表、> 引用、**粗体**、[链接](https://example.com)"
+            @dblclick="openMdEditor"
           />
+          <p class="hint" style="margin: 6px 0 0">
+            详情页会渲染这块内容;留空则不显示「应用详情」区块(双击输入框也可打开编辑器)
+          </p>
+        </div>
+
+        <div class="row">
+          <div class="field" style="flex: 1; min-width: 0">
+            <label>平台</label>
+            <SelectMenu v-model="appForm.platform" :options="PLATFORM_OPTIONS" />
+          </div>
+          <div class="field" style="flex: 1; min-width: 0"><label>版本</label><input v-model="appForm.version" class="input" placeholder="1.0.0" /></div>
+          <div class="field" style="flex: 1; min-width: 0"><label>大小</label><input v-model="appForm.size" class="input" placeholder="32MB" /></div>
+        </div>
+
+        <div class="field"><label>下载地址(可选)</label><input v-model="appForm.downloadUrl" class="input" placeholder="https://… 或应用商店链接" /></div>
+
+        <div class="field">
+          <label>标签(回车添加,最多 8 个)</label>
+          <TagInput v-model="appForm.tags" placeholder="输入标签后回车,如: 工具" />
+        </div>
+
+        <div class="field">
+          <label>运行截图(可多张,详情页横向滚动查看)</label>
+          <div class="row" style="margin-bottom: 8px">
+            <SelectMenu v-model="appForm.orientation" :options="ORIENTATION_OPTIONS" style="width: 180px" />
+            <span class="hint" style="margin: 0">截图方向决定详情页轮播的展示比例</span>
+          </div>
+          <div class="shot-grid">
+            <div v-for="(s, i) in appForm.screenshots" :key="s + i" class="shot-thumb">
+              <img :src="s" alt="" referrerpolicy="no-referrer" />
+              <div class="shot-ops">
+                <button class="mini" title="前移" :disabled="i === 0" @click="moveShot(i, -1)">←</button>
+                <button class="mini" title="后移" :disabled="i === appForm.screenshots.length - 1" @click="moveShot(i, 1)">→</button>
+                <button class="mini danger" title="移除" @click="removeShot(i)">✕</button>
+              </div>
+            </div>
+            <label class="shot-add" :class="{ disabled: appUploading }" title="可多选图片上传">
+              <span v-if="appUploading">上传中…</span>
+              <span v-else>＋<br />上传截图</span>
+              <input type="file" accept="image/*" multiple hidden :disabled="appUploading" @change="onPickAppShots" />
+            </label>
+          </div>
+          <p class="hint" style="margin-top: 6px">支持多选上传,单张 ≤ 4MB;保存后可在详情页滚动查看</p>
+        </div>
+
+        <label class="ad-enabled">
+          <input type="checkbox" v-model="appForm.enabled" />
+          在首页「APP 推荐」中展示
+        </label>
+
+        <div class="actions">
+          <button class="btn" @click="appModalOpen = false">取消</button>
+          <button class="btn primary" :disabled="!appForm.name.trim()" @click="saveApp">保存</button>
         </div>
       </div>
-      <p class="hint" style="margin: -6px 0 2px">
-        分类 / 二级分类都在「分类 → APP 分类」里统一增删改;想新增请到那里操作
-      </p>
 
-      <div class="field">
-        <label>图标 URL(可选,留空显示名称首字)</label>
-        <div class="row icon-row">
-          <span class="icon-preview" :title="appForm.icon || '未设置'">
-            <img v-if="appForm.icon" :src="appForm.icon" alt="" referrerpolicy="no-referrer" />
-            <span v-else class="ph">📱</span>
-          </span>
-          <input v-model="appForm.icon" class="input" placeholder="https://…/icon.png" />
-        </div>
-      </div>
+      <div class="app-preview">
+        <div class="pv-label">实时预览</div>
+        <div class="pv-stage">
+          <div class="pv-cap">首页卡片</div>
+          <div class="pv-card-box">
+            <AppCard :app="appPreview" />
+          </div>
 
-      <div class="field">
-        <label>简介</label>
-        <textarea v-model="appForm.description" class="input" maxlength="500" placeholder="一句话介绍这个 APP"></textarea>
-      </div>
-
-      <div class="row">
-        <div class="field" style="flex: 1; min-width: 0">
-          <label>平台</label>
-          <SelectMenu v-model="appForm.platform" :options="PLATFORM_OPTIONS" />
-        </div>
-        <div class="field" style="flex: 1; min-width: 0"><label>版本</label><input v-model="appForm.version" class="input" placeholder="1.0.0" /></div>
-        <div class="field" style="flex: 1; min-width: 0"><label>大小</label><input v-model="appForm.size" class="input" placeholder="32MB" /></div>
-      </div>
-
-      <div class="field"><label>下载地址(可选)</label><input v-model="appForm.downloadUrl" class="input" placeholder="https://… 或应用商店链接" /></div>
-
-      <div class="field">
-        <label>标签(回车添加,最多 8 个)</label>
-        <TagInput v-model="appForm.tags" placeholder="输入标签后回车,如: 工具" />
-      </div>
-
-      <div class="field">
-        <label>运行截图(可多张,详情页横向滚动查看)</label>
-        <div class="row" style="margin-bottom: 8px">
-          <SelectMenu v-model="appForm.orientation" :options="ORIENTATION_OPTIONS" style="width: 180px" />
-          <span class="hint" style="margin: 0">截图方向决定详情页轮播的展示比例</span>
-        </div>
-        <div class="shot-grid">
-          <div v-for="(s, i) in appForm.screenshots" :key="s + i" class="shot-thumb">
-            <img :src="s" alt="" referrerpolicy="no-referrer" />
-            <div class="shot-ops">
-              <button class="mini" title="前移" :disabled="i === 0" @click="moveShot(i, -1)">←</button>
-              <button class="mini" title="后移" :disabled="i === appForm.screenshots.length - 1" @click="moveShot(i, 1)">→</button>
-              <button class="mini danger" title="移除" @click="removeShot(i)">✕</button>
+          <div class="pv-cap">详情页</div>
+          <div class="pv-hero">
+            <span class="pv-thumb">
+              <img v-if="appPreview.icon" :src="appPreview.icon" alt="" referrerpolicy="no-referrer" />
+              <span v-else class="pv-fb">{{ (appPreview.name || '?').charAt(0).toUpperCase() }}</span>
+            </span>
+            <div class="pv-info">
+              <b>{{ appPreview.name }}</b>
+              <i>{{ appPreview.description || '暂无简介' }}</i>
+              <div class="pv-meta">
+                <span class="pv-chip accent">{{ appPreviewPlatform }}</span>
+                <span v-if="appPreview.subcategory || appPreview.category" class="pv-chip">
+                  {{ appPreview.subcategory || appPreview.category }}
+                </span>
+                <span v-if="appPreview.version" class="pv-chip">v{{ appPreview.version }}</span>
+                <span v-if="appPreview.size" class="pv-chip">{{ appPreview.size }}</span>
+                <span
+                  v-for="t in appPreview.tags" :key="t" class="pv-chip"
+                  :style="{ color: tagColor(t), background: `color-mix(in srgb, ${tagColor(t)} 13%, transparent)` }"
+                >{{ t }}</span>
+              </div>
             </div>
           </div>
-          <label class="shot-add" :class="{ disabled: appUploading }" title="可多选图片上传">
-            <span v-if="appUploading">上传中…</span>
-            <span v-else>＋<br />上传截图</span>
-            <input type="file" accept="image/*" multiple hidden :disabled="appUploading" @change="onPickAppShots" />
-          </label>
+
+          <template v-if="appPreviewDetails">
+            <div class="pv-cap">应用详情(Markdown)</div>
+            <div class="pv-md md-doc" v-html="appPreviewDetails"></div>
+          </template>
+          <div v-else class="pv-noshot">填写「详情介绍」后,这里会实时渲染 Markdown</div>
+
+          <template v-if="appPreview.screenshots.length">
+            <div class="pv-cap">运行截图({{ appPreview.screenshots.length }} 张)</div>
+            <div class="pv-shot app-shot">
+              <img :src="appPreview.screenshots[0]" alt="运行截图" referrerpolicy="no-referrer" />
+            </div>
+          </template>
         </div>
-        <p class="hint" style="margin-top: 6px">支持多选上传,单张 ≤ 4MB;保存后可在详情页滚动查看</p>
       </div>
 
-      <label class="ad-enabled">
-        <input type="checkbox" v-model="appForm.enabled" />
-        在首页「APP 推荐」中展示
-      </label>
+    </div>
+  </div>
 
-      <div class="actions">
-        <button class="btn" @click="appModalOpen = false">取消</button>
-        <button class="btn primary" :disabled="!appForm.name.trim()" @click="saveApp">保存</button>
+  <!-- 评论设置弹窗(点遮罩不关闭) -->
+  <div v-if="settingsOpen" class="overlay">
+    <div class="modal cm-settings-modal">
+      <h3>评论管理设置</h3>
+      <div class="field">
+        <label>评论开关</label>
+        <button type="button" class="btn" :class="{ primary: cmSettings.enabled }" @click="cmSettings.enabled = !cmSettings.enabled">
+          {{ cmSettings.enabled ? '✅ 已开启(点击关闭)' : '⛔ 已关闭(点击开启)' }}
+        </button>
+      </div>
+      <div class="field">
+        <label>发布间隔(秒,0 表示不限制)</label>
+        <input v-model.number="cmSettings.interval" class="input" type="number" min="0" max="3600" />
+      </div>
+      <div class="field">
+        <div class="label-row">
+          <label>屏蔽关键词(逗号/空格分隔)</label>
+          <span class="kw-actions">
+            <button type="button" class="btn small" :disabled="importingKeywords" @click="importKeywordLib">
+              {{ importingKeywords ? '导入中…' : '📥 导入违规词库' }}
+            </button>
+            <button type="button" class="btn small" @click="openKeywordFile">查看文件</button>
+          </span>
+        </div>
+        <input v-model="cmSettings.keywordsText" class="input" type="text" placeholder="例如:广告, 赌博, 辱骂" />
+        <p class="hint" style="margin: 6px 0 0">
+          已选 {{ keywordsCount }} 个词(上限 {{ KW_LIMIT }});词库在 web/public/sensitive-words.txt,可直接编辑后重新导入
+        </p>
+      </div>
+
+      <div class="row">
+        <div class="field" style="flex: 1; min-width: 0">
+          <label>单条最多字数</label>
+          <input v-model.number="cmSettings.maxLength" class="input" type="number" min="20" max="2000" />
+        </div>
+        <div class="field" style="flex: 1; min-width: 0">
+          <label>单 IP 每小时上限(0 不限)</label>
+          <input v-model.number="cmSettings.ipLimit" class="input" type="number" min="0" max="100" />
+        </div>
+      </div>
+
+      <div class="cm-switches">
+        <button type="button" class="cm-switch" :class="{ on: cmSettings.moderation }" @click="cmSettings.moderation = !cmSettings.moderation">
+          <span class="dot" />{{ cmSettings.moderation ? '先审后发:已开启' : '先审后发:已关闭' }}
+        </button>
+        <button type="button" class="cm-switch" :class="{ on: cmSettings.requireEmail }" @click="cmSettings.requireEmail = !cmSettings.requireEmail">
+          <span class="dot" />{{ cmSettings.requireEmail ? '必须填写邮箱:是' : '必须填写邮箱:否' }}
+        </button>
+        <button type="button" class="cm-switch" :class="{ on: cmSettings.blockLinks }" @click="cmSettings.blockLinks = !cmSettings.blockLinks">
+          <span class="dot" />{{ cmSettings.blockLinks ? '禁止评论带链接:是' : '禁止评论带链接:否' }}
+        </button>
+      </div>
+      <p class="hint" style="margin: 2px 0 0">
+        先审后发开启后,访客新评论需在「评论」页通过审核才会展示;管理员本人发言不受限制
+      </p>
+
+      <div class="row" style="margin-top: 14px">
+        <button type="button" class="btn primary" :disabled="settingsSaving" @click="saveCommentSettings">
+          {{ settingsSaving ? '保存中…' : '保存设置' }}
+        </button>
+        <button type="button" class="btn" @click="settingsOpen = false">取消</button>
       </div>
     </div>
   </div>
+
+  <!-- 违规词库查看(站内弹窗,不再跳浏览器打开原始 txt) -->
+  <div v-if="kwFileOpen" class="overlay kw-overlay">
+    <div class="kw-modal">
+      <header class="kw-head">
+        <b>违规词库</b>
+        <span class="hint" style="margin: 0">
+          web/public/sensitive-words.txt · {{ kwFileWords.length }} 个词 · {{ kwFileLines }} 行
+        </span>
+        <button type="button" class="btn small" @click="kwFileOpen = false">✕</button>
+      </header>
+      <div v-if="kwFileLoading" class="kw-body">读取中…</div>
+      <pre v-else class="kw-body">{{ kwFileText }}</pre>
+      <footer class="kw-foot">
+        <button type="button" class="btn small" @click="reloadKeywordFile">↻ 重新读取</button>
+        <button type="button" class="btn small" :disabled="!kwFileText" @click="copyKeywordFile">📋 复制全文</button>
+        <button type="button" class="btn small primary" :disabled="!kwFileWords.length" @click="importKeywordLib">
+          📥 合并到关键词
+        </button>
+        <button type="button" class="btn small" style="margin-left: auto" @click="kwFileOpen = false">关闭</button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- 悬浮 Markdown 编辑器(网站 / APP 共用):左编辑、右预览,Teleport 到 body 避免嵌套弹窗定位问题 -->
+  <Teleport to="body">
+    <div v-if="mdModalOpen" class="overlay md-overlay">
+      <div class="md-editor-modal">
+        <header class="md-editor-head">
+          <b>{{ mdTarget === 'site' ? '编辑网站详情介绍' : '编辑 APP 详情介绍' }}</b>
+          <span class="hint" style="margin: 0">Markdown · 右侧实时预览 · Esc 关闭 · Ctrl/⌘+Enter 应用</span>
+          <button type="button" class="btn small" @click="mdModalOpen = false">✕</button>
+        </header>
+
+        <div class="md-tools">
+          <button
+            v-for="t in MD_SNIPPETS" :key="t.label" type="button"
+            class="btn small md-tool" :title="t.title"
+            @click="insertMd(t.before, t.after, t.placeholder)"
+          >{{ t.label }}</button>
+          <span class="md-count">{{ mdDraft.length }} / 10000</span>
+        </div>
+
+        <div class="md-editor-body">
+          <textarea
+            ref="mdTextarea" v-model="mdDraft" class="md-input" maxlength="10000"
+            placeholder="## 介绍&#10;> 一句话亮点&#10;&#10;### 核心特性&#10;- **特性一**:说明文字&#10;- **特性二**:说明文字"
+          ></textarea>
+          <div class="md-preview-pane">
+            <div class="md-pane-cap">预览</div>
+            <div v-if="mdDraftHtml" class="md-render md-doc" v-html="mdDraftHtml"></div>
+            <div v-else class="md-render md-empty">左侧输入 Markdown,这里实时预览</div>
+          </div>
+        </div>
+
+        <footer class="md-editor-foot">
+          <button type="button" class="btn" @click="mdModalOpen = false">取消</button>
+          <button type="button" class="btn primary" @click="applyMdEditor">应用</button>
+        </footer>
+      </div>
+    </div>
+  </Teleport>
 
   <!-- 自定义二次确认弹窗 -->
   <ConfirmDialog ref="confirmRef" />
@@ -2909,13 +3495,102 @@ h3 { margin: 0; }
 }
 .sub-add:hover { color: var(--accent); border-color: var(--accent); }
 
-/* 网站表单:二级分类输入 + 已有分类快捷选择 */
-.subcat-row { display: flex; gap: 8px; align-items: center; }
-.subcat-row .input { flex: 1; min-width: 0; }
-.subcat-row .subcat-pick { flex: none; width: 132px; }
-
 /* APP 推荐:表单与截图上传 */
-.app-modal { max-width: 620px; }
+/* 左侧表单 + 右侧实时预览(首页卡片 / 详情页 / Markdown 详情) */
+.app-modal {
+  display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 20px;
+  width: 100%; max-width: min(1040px, 94vw);
+  height: min(86vh, 820px); max-height: 86vh;
+  overflow: hidden; align-items: stretch;
+}
+.app-form { min-width: 0; height: 100%; overflow: auto; padding-right: 6px; }
+.app-preview {
+  display: flex; flex-direction: column; gap: 10px;
+  height: 100%; overflow: auto; padding-right: 2px;
+}
+.app-preview .pv-card-box :deep(.app-card) { pointer-events: none; width: 100%; cursor: default; }
+.app-preview .pv-card-box :deep(.app-card:hover) { transform: none; box-shadow: none; border-color: var(--border); }
+.pv-md {
+  font-size: 12.5px; padding: 10px 12px; border-radius: 12px;
+  background: var(--card); border: 1px solid var(--border);
+  max-height: 240px; overflow: auto;
+}
+/* Markdown 渲染排版(右侧预览 & 悬浮编辑器预览共用) */
+.md-doc { line-height: 1.75; color: var(--text); }
+.md-doc :deep(> :first-child) { margin-top: 0; }
+.md-doc :deep(> :last-child) { margin-bottom: 0; }
+.md-doc :deep(h1), .md-doc :deep(h2) { font-size: 1.15em; margin: 12px 0 6px; color: var(--accent); }
+.md-doc :deep(h3) { font-size: 1.05em; margin: 10px 0 5px; color: var(--accent); }
+.md-doc :deep(p) { margin: 6px 0; }
+.md-doc :deep(ul), .md-doc :deep(ol) { margin: 6px 0; padding-left: 20px; }
+.md-doc :deep(li) { margin: 3px 0; }
+.md-doc :deep(blockquote) {
+  margin: 8px 0; padding: 6px 10px;
+  border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0;
+  background: var(--accent-soft); color: var(--text-soft);
+}
+.md-doc :deep(code) {
+  padding: 1px 5px; border-radius: 5px;
+  background: var(--bg-soft); color: var(--accent); font-size: 0.92em;
+}
+.md-doc :deep(pre) { background: var(--bg-soft); padding: 10px; border-radius: 8px; overflow: auto; }
+.md-doc :deep(pre code) { background: none; padding: 0; }
+.md-doc :deep(img) { max-width: 100%; border-radius: 8px; }
+.md-doc :deep(a) { color: var(--accent); text-decoration: underline; }
+.md-doc :deep(hr) { border: 0; border-top: 1px solid var(--border); margin: 10px 0; }
+.md-doc :deep(table) { width: 100%; border-collapse: collapse; }
+.md-doc :deep(th), .md-doc :deep(td) { border: 1px solid var(--border); padding: 4px 8px; }
+.pv-shot.app-shot img { aspect-ratio: auto; max-height: 200px; object-fit: contain; background: var(--bg-soft); }
+
+/* 字段标题行 + 打开编辑器的小按钮 */
+.label-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; margin-bottom: 6px;
+}
+.label-row label { margin-bottom: 0; }
+.md-open-btn { flex: none; font-size: 12px; padding: 3px 10px; }
+
+/* 悬浮 Markdown 编辑器 */
+.md-overlay { z-index: 120; }
+.md-editor-modal {
+  display: flex; flex-direction: column; gap: 10px;
+  width: min(1080px, 96vw); height: min(86vh, 780px);
+  background: var(--panel-solid); border: 1px solid var(--border);
+  border-radius: 18px; padding: 18px; box-shadow: var(--shadow-hover);
+}
+.md-editor-head { display: flex; align-items: center; gap: 10px; flex: none; }
+.md-editor-head b { font-size: 15px; }
+.md-editor-head .btn { margin-left: auto; }
+.md-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; }
+.md-tools .md-tool { font-size: 12px; padding: 3px 9px; }
+.md-count { margin-left: auto; font-size: 11.5px; color: var(--text-soft); }
+.md-editor-body {
+  flex: 1; min-height: 0;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px;
+}
+.md-input {
+  width: 100%; height: 100%; min-height: 0; resize: none;
+  padding: 12px 14px; border-radius: 12px;
+  border: 1px solid var(--border); background: var(--card); color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 13px; line-height: 1.75; outline: none;
+}
+.md-input:focus { border-color: var(--accent); }
+.md-preview-pane {
+  display: flex; flex-direction: column; min-height: 0;
+  border: 1px solid var(--border); border-radius: 12px;
+  background: var(--card); overflow: hidden;
+}
+.md-pane-cap {
+  flex: none; padding: 6px 12px; font-size: 11.5px; color: var(--text-soft);
+  border-bottom: 1px solid var(--border); background: var(--bg-soft);
+}
+.md-render { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; font-size: 13px; }
+.md-empty { font-size: 12.5px; color: var(--text-soft); }
+.md-editor-foot { flex: none; display: flex; justify-content: flex-end; gap: 10px; }
+@media (max-width: 900px) {
+  .md-editor-body { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+}
 .app-cat { font-style: normal; color: var(--accent); }
 .app-cat.none { color: var(--text-soft); }
 .shot-grid { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -3033,13 +3708,25 @@ h3 { margin: 0; }
 .icon-preview.wide { width: 56px; }
 .icon-preview.wide img { width: 100%; height: 100%; object-fit: cover; }
 
-/* 网站表单:左侧表单 + 右侧实时预览(首页卡片 + 详情页) */
+/* 网站表单:左侧表单 + 右侧实时预览(首页卡片 + 详情页 + Markdown 详情) */
 .site-modal {
   display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 20px;
-  width: 100%; max-width: min(1000px, 94vw); align-items: start;
+  width: 100%; max-width: min(1040px, 94vw);
+  height: min(86vh, 820px); max-height: 86vh;
+  overflow: hidden; align-items: stretch;
 }
-.site-form { min-width: 0; }
-.site-preview { display: flex; flex-direction: column; gap: 10px; }
+.site-form { min-width: 0; height: 100%; overflow: auto; padding-right: 6px; }
+.site-preview {
+  display: flex; flex-direction: column; gap: 10px;
+  height: 100%; overflow: auto; padding-right: 2px;
+}
+/* 表单很长时,取消/保存固定在左栏底部 */
+.site-form .actions,
+.app-form .actions {
+  position: sticky; bottom: 0; z-index: 1;
+  margin-top: 18px; padding: 10px 0 2px;
+  background: var(--panel-solid);
+}
 .pv-label { font-size: 13px; font-weight: 700; color: var(--text-soft); }
 .pv-stage {
   border: 1px dashed var(--border); border-radius: 14px;
@@ -3078,12 +3765,10 @@ h3 { margin: 0; }
   background: var(--bg-soft); color: var(--text-soft); white-space: nowrap;
 }
 .pv-chip.accent { background: var(--accent-soft); color: var(--accent); }
+.pv-chip-ic { width: 12px; height: 12px; object-fit: contain; vertical-align: -2px; margin-right: 2px; }
 .pv-shot { border-radius: 10px; overflow: hidden; border: 1px solid var(--border); }
 .pv-shot img { width: 100%; display: block; aspect-ratio: 16 / 9; object-fit: cover; object-position: top; }
 .pv-noshot { font-size: 11.5px; color: var(--text-soft); }
-@media (max-width: 900px) {
-  .site-modal { grid-template-columns: 1fr; }
-}
 textarea.input.code {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 12.5px; line-height: 1.6; resize: vertical; white-space: pre;
@@ -3132,5 +3817,82 @@ textarea.input.code {
 }
 @media (max-width: 900px) {
   .ad-modal { grid-template-columns: 1fr; }
+}
+
+/* 评论管理 */
+.cm-loading { text-align: center; padding: 40px 0; color: var(--text-soft); font-size: 13px; }
+.cm-list { display: flex; flex-direction: column; gap: 10px; }
+.cm-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 14px; border: 1px solid var(--border);
+  border-radius: 12px; background: var(--panel-solid);
+}
+.cm-main { flex: 1; min-width: 0; }
+.cm-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.cm-target { color: var(--accent); font-weight: 600; }
+.cm-author { color: var(--text); font-weight: 600; }
+.cm-reply, .cm-time { color: var(--text-soft); }
+.cm-admin { padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); }
+.cm-content {
+  margin: 7px 0 0; font-size: 13px; color: var(--text);
+  line-height: 1.6; white-space: pre-wrap; word-break: break-word;
+}
+.cm-row.cm-pending { border-color: color-mix(in srgb, #f59e0b 45%, var(--border)); background: color-mix(in srgb, #f59e0b 6%, var(--panel-solid)); }
+.cm-pending-badge {
+  padding: 1px 7px; border-radius: 6px; font-size: 11px;
+  background: color-mix(in srgb, #f59e0b 18%, transparent); color: #b45309;
+}
+.cm-email, .cm-ip {
+  font-size: 11.5px; color: var(--text-soft);
+  max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cm-ops { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.cm-switches { display: flex; flex-wrap: wrap; gap: 8px; }
+.cm-switch {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 11px; border-radius: 9px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--bg-soft);
+  color: var(--text-soft); font-size: 12.5px; transition: all 0.15s;
+}
+.cm-switch .dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--text-soft); opacity: 0.5;
+}
+.cm-switch.on {
+  border-color: var(--accent); color: var(--accent);
+  background: var(--accent-soft);
+}
+.cm-switch.on .dot { background: var(--accent); opacity: 1; }
+.kw-actions { display: inline-flex; gap: 8px; align-items: center; }
+.kw-actions .btn { font-size: 12px; padding: 3px 10px; text-decoration: none; }
+
+/* 违规词库查看弹窗 */
+.kw-overlay { z-index: 122; }
+.kw-modal {
+  display: flex; flex-direction: column; gap: 10px;
+  width: min(760px, 94vw); max-height: 82vh; padding: 18px;
+  background: var(--panel-solid); border: 1px solid var(--border);
+  border-radius: 18px; box-shadow: var(--shadow-hover);
+}
+.kw-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.kw-head .btn { margin-left: auto; }
+.kw-body {
+  flex: 1; min-height: 120px; margin: 0; overflow: auto;
+  white-space: pre-wrap; word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12.5px; line-height: 1.75; color: var(--text);
+  background: var(--bg-soft); border: 1px solid var(--border);
+  border-radius: 12px; padding: 12px 14px;
+}
+.kw-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* 窄屏:网站 / APP 表单改成单栏,整块弹窗滚动(放在最后保证覆盖上面的固定高度) */
+@media (max-width: 900px) {
+  .app-modal, .site-modal {
+    grid-template-columns: 1fr; height: auto; max-height: 86vh; overflow: auto;
+  }
+  .app-form, .site-form { height: auto; overflow: visible; padding-right: 0; }
+  .app-preview, .site-preview { height: auto; max-height: none; overflow: visible; }
+  .app-form .actions, .site-form .actions { position: static; }
 }
 </style>

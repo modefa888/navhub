@@ -17,6 +17,9 @@ import appCategoryRoutes from './routes/appCategories.js';
 import appSubcategoryRoutes from './routes/appSubcategories.js';
 import importRoutes from './routes/import.js';
 import layoutRoutes from './routes/layout.js';
+import commentRoutes from './routes/comments.js';
+import captchaRoutes from './routes/captcha.js';
+import commentSettingsRoutes from './routes/commentSettings.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -50,6 +53,9 @@ app.use('/api/app-categories', appCategoryRoutes);
 app.use('/api/app-subcategories', appSubcategoryRoutes);
 app.use('/api/import', importRoutes);
 app.use('/api/layout', layoutRoutes);
+app.use('/api/comments', commentRoutes);
+app.use('/api/captcha', captchaRoutes);
+app.use('/api/comment-settings', commentSettingsRoutes);
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', name: 'NavHub' }));
 
 // 生产模式:托管前端构建产物,SPA 回退

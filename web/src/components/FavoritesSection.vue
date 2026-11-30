@@ -182,6 +182,16 @@ function onGridDrop(e) {
 h2 { margin: 0; font-size: 18px; }
 .desc { font-size: 13px; color: var(--text-soft); }
 .add { margin-left: auto; align-self: center; }
+
+/* 手机:说明文案太占空间,隐藏;标题与按钮保持同一行 */
+@media (max-width: 640px) {
+  .section { scroll-margin-top: calc(var(--topbar-h, 0px) + 56px); }
+  .head { gap: 8px; margin-bottom: 10px; align-items: center; }
+  .ic { font-size: 17px; }
+  h2 { font-size: 16px; white-space: nowrap; }
+  .desc { display: none; }
+  .add { font-size: 12px; padding: 4px 9px; }
+}
 .empty {
   padding: 22px; text-align: center; font-size: 13px; color: var(--text-soft);
   border: 1px dashed var(--border); border-radius: 14px;

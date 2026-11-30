@@ -54,7 +54,7 @@ function trackClick(ad) {
   <!-- 广告位不再随搜索隐藏:输入关键词筛选站内结果时同样展示广告 -->
   <div v-if="visibleList.length" class="ad-zone" :class="'adp-' + position">
     <template v-for="ad in visibleList" :key="ad._id">
-      <div class="ad-item-wrap" :class="{ 'has-close': ad.closable }">
+      <div class="ad-item-wrap" :class="{ 'has-close': ad.closable, 'is-image': ad.type === 'image' }">
         <!-- 图片 Banner -->
         <a
           v-if="ad.type === 'image' && ad.imageUrl && !imgBroken[ad._id]"
@@ -171,4 +171,28 @@ function trackClick(ad) {
 
 /* 侧栏位窄容器里的文字卡片收窄内边距 */
 .sidebar .ad-text { padding: 11px 13px; }
+
+/* 手机:图片广告的「广告」角标与关闭按钮叠在图片内部顶角(半透明胶囊),不额外占行也不挡正文 */
+@media (max-width: 640px) {
+  .ad-zone.adp-banner, .ad-zone.adp-inline { margin-bottom: 22px; }
+  /* 「广告」角标在左上角,关闭按钮在右上角 */
+  .ad-img .ad-tag {
+    top: 3px; left: 3px; right: auto; bottom: auto; margin: 0;
+    padding: 0 3px; border-radius: 999px;
+    font-size: 8px; line-height: 1.6;
+    color: #fff; background: rgba(2, 6, 23, 0.42);
+    border-color: transparent; backdrop-filter: blur(4px);
+  }
+  .ad-item-wrap.is-image .ad-close {
+    top: 2px; right: 2px; bottom: auto;
+    width: 16px; height: 16px; font-size: 11px;
+    border-radius: 50%;
+    background: rgba(2, 6, 23, 0.42); color: #fff;
+    border-color: transparent; opacity: 1;
+  }
+  .ad-item-wrap.has-close .ad-text { padding-right: 38px; }
+  .ad-text { padding: 11px 12px; gap: 9px; }
+  .ad-body b { font-size: 13px; }
+  .ad-body i { font-size: 11.5px; }
+}
 </style>

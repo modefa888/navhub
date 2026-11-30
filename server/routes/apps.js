@@ -48,7 +48,7 @@ router.get('/all', requireAuth, async (_req, res) => {
 
 // 新建 APP
 router.post('/', requireAuth, async (req, res) => {
-  const { name, category, subcategory, icon, description, platform, downloadUrl, version, size, tags, screenshots, orientation, enabled } = req.body || {};
+  const { name, category, subcategory, icon, description, details, platform, downloadUrl, version, size, tags, screenshots, orientation, enabled } = req.body || {};
   if (!name || !name.trim()) return res.status(400).json({ message: 'APP 名称不能为空' });
   const max = (await App.findOne().sort({ order: -1 }))?.order ?? -1;
   const app = await App.create({
@@ -57,6 +57,7 @@ router.post('/', requireAuth, async (req, res) => {
     subcategory: cleanCategory(subcategory),
     icon: icon || '',
     description: description || '',
+    details: details || '',
     platform: ['android', 'ios', 'both'].includes(platform) ? platform : 'android',
     downloadUrl: downloadUrl || '',
     version: version || '',
@@ -82,7 +83,7 @@ router.put('/reorder', requireAuth, async (req, res) => {
 
 // 更新 APP(仅覆盖提交的字段)
 router.put('/:id', requireAuth, async (req, res) => {
-  const { name, category, subcategory, icon, description, platform, downloadUrl, version, size, tags, screenshots, orientation, enabled } = req.body || {};
+  const { name, category, subcategory, icon, description, details, platform, downloadUrl, version, size, tags, screenshots, orientation, enabled } = req.body || {};
   const app = await App.findByIdAndUpdate(
     req.params.id,
     {
@@ -91,6 +92,7 @@ router.put('/:id', requireAuth, async (req, res) => {
       ...(subcategory !== undefined && { subcategory: cleanCategory(subcategory) }),
       ...(icon !== undefined && { icon }),
       ...(description !== undefined && { description }),
+      ...(details !== undefined && { details }),
       ...(platform !== undefined && ['android', 'ios', 'both'].includes(platform) && { platform }),
       ...(downloadUrl !== undefined && { downloadUrl }),
       ...(version !== undefined && { version }),

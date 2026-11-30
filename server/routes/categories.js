@@ -23,12 +23,13 @@ router.get('/', async (_req, res) => {
 
 // 新建分类
 router.post('/', requireAuth, async (req, res) => {
-  const { name, icon, description } = req.body || {};
+  const { name, icon, image, description } = req.body || {};
   if (!name || !name.trim()) return res.status(400).json({ message: '分类名称不能为空' });
   const max = (await Category.findOne().sort({ order: -1 }))?.order ?? -1;
   const category = await Category.create({
     name: name.trim(),
     icon: icon || '📁',
+    image: String(image || '').trim(),
     description: description || '',
     order: max + 1,
   });
@@ -49,12 +50,13 @@ router.put('/reorder', requireAuth, async (req, res) => {
 
 // 更新分类
 router.put('/:id', requireAuth, async (req, res) => {
-  const { name, icon, description } = req.body || {};
+  const { name, icon, image, description } = req.body || {};
   const category = await Category.findByIdAndUpdate(
     req.params.id,
     {
       ...(name?.trim() && { name: name.trim() }),
       ...(icon && { icon }),
+      ...(image !== undefined && { image: String(image || '').trim() }),
       ...(description !== undefined && { description }),
     },
     { new: true, runValidators: true }

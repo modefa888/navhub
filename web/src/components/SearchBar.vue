@@ -13,6 +13,13 @@ const ENGINES = [
 ];
 
 const engine = ref(ENGINES[0]);
+// 移动端下拉框开关(自定义样式,替代原生 select 的默认蓝底列表)
+const engineOpen = ref(false);
+const engineDdRef = ref(null);
+function pickEngine(eng) {
+  engine.value = eng;
+  engineOpen.value = false;
+}
 const inputEl = ref(null);
 const rootEl = ref(null);
 // 初始 readonly 阻止浏览器密码管理器自动填充,聚焦后解除
@@ -123,6 +130,7 @@ function onGlobalKey(e) {
 
 function onDocClick(e) {
   if (panelOpen.value && !rootEl.value?.contains(e.target)) panelOpen.value = false;
+  if (engineOpen.value && !engineDdRef.value?.contains(e.target)) engineOpen.value = false;
 }
 
 onMounted(() => {
@@ -167,6 +175,31 @@ onBeforeUnmount(() => {
           {{ eng.name }}
         </button>
       </div>
+      <!-- 手机端:搜索引擎收进输入框右侧的自定义下拉框 -->
+      <div ref="engineDdRef" class="engine-dd">
+        <button
+          type="button" class="engine-trigger" :class="{ open: engineOpen }"
+          aria-haspopup="listbox" :aria-expanded="engineOpen" @click="engineOpen = !engineOpen"
+        >
+          <span class="engine-cur">{{ engine.name }}</span>
+          <svg class="arrow" viewBox="0 0 24 24" width="12" height="12">
+            <path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+        <transition name="dd">
+          <div v-if="engineOpen" class="engine-panel" role="listbox">
+            <button
+              v-for="eng in ENGINES" :key="eng.key" type="button" role="option"
+              class="engine-opt" :class="{ active: engine.key === eng.key }"
+              :aria-selected="engine.key === eng.key" @click="pickEngine(eng)"
+            >
+              <span class="engine-opt-name">{{ eng.name }}</span>
+              <span v-if="engine.key === eng.key" class="tick">✓</span>
+            </button>
+          </div>
+        </transition>
+      </div>
     </div>
 
     <!-- 本站搜索结果 -->
@@ -192,7 +225,11 @@ onBeforeUnmount(() => {
             <b>{{ s.name }}</b>
             <i>{{ hostOf(s) }}</i>
           </span>
-          <span v-if="s.category?.name" class="pcat">{{ s.category.icon }} {{ s.category.name }}</span>
+          <span v-if="s.category?.name" class="pcat">
+            <img v-if="s.category.image" :src="s.category.image" alt="" class="pcat-ic" referrerpolicy="no-referrer" />
+            <template v-else>{{ s.category.icon }}</template>
+            {{ s.category.name }}
+          </span>
           <span class="pgo">↵</span>
         </button>
         <div class="pfoot">↑↓ 选择 · 回车打开 · Esc 关闭</div>
@@ -269,6 +306,7 @@ onBeforeUnmount(() => {
   flex: none; font-size: 11.5px; color: var(--text-soft);
   background: var(--bg-soft); border-radius: 999px; padding: 2px 8px; white-space: nowrap;
 }
+.pcat-ic { width: 12px; height: 12px; object-fit: contain; vertical-align: -2px; margin-right: 2px; }
 .pgo { flex: none; color: var(--text-soft); font-size: 12px; }
 .pfoot {
   padding: 6px 10px 2px; font-size: 11.5px; color: var(--text-soft);
@@ -281,5 +319,49 @@ onBeforeUnmount(() => {
   .engines { margin-left: 6px; padding-left: 8px; }
   .hint { display: none; }
   .pcat { display: none; }
+}
+
+/* 手机:搜索引擎改成输入框右侧的自定义下拉框 */
+.engine-dd { display: none; position: relative; flex: none; width: 86px; margin-left: 6px; }
+.engine-trigger {
+  width: 100%; height: 30px; display: flex; align-items: center; justify-content: space-between;
+  gap: 3px; padding: 0 7px; border-radius: 9px;
+  border: 1px solid var(--border); background: var(--bg-soft);
+  color: var(--text); font-size: 12.5px; cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+.engine-trigger:hover, .engine-trigger.open {
+  border-color: var(--accent); color: var(--accent); background: var(--accent-soft);
+}
+.engine-cur { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.engine-trigger .arrow { flex: none; transition: transform 0.2s; }
+.engine-trigger.open .arrow { transform: rotate(180deg); }
+.engine-panel {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 70;
+  min-width: 124px; padding: 5px; border-radius: 12px;
+  background: var(--panel-solid); border: 1px solid var(--border);
+  box-shadow: var(--shadow-hover); backdrop-filter: blur(10px);
+}
+.engine-opt {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 10px; border: 0; border-radius: 8px; background: transparent;
+  color: var(--text); font-size: 13px; cursor: pointer; text-align: left;
+  transition: background 0.15s, color 0.15s;
+}
+.engine-opt:hover { background: var(--accent-soft); }
+.engine-opt.active { color: var(--accent); font-weight: 600; background: var(--accent-soft); }
+.engine-opt-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tick { font-size: 11px; flex: none; }
+.dd-enter-active, .dd-leave-active { transition: opacity 0.14s, transform 0.14s; }
+.dd-enter-from, .dd-leave-to { opacity: 0; transform: translateY(-4px); }
+
+@media (max-width: 640px) {
+  .box { padding: 4px 8px 4px 12px; border-radius: 14px; }
+  .glass { margin-right: 8px; }
+  .kw { flex: 1 1 90px; font-size: 14px; padding: 9px 0; }
+  .clear { margin-left: 2px; }
+  .engines { display: none; }
+  .engine-dd { display: block; }
+  .panel { max-height: 55vh; }
 }
 </style>

@@ -3,12 +3,16 @@ import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { store, navigate, showToast, isLiked, toggleLikeLocal } from '../store.js';
 import { api } from '../api.js';
 import { tagColor } from '../tagcolor.js';
+import { marked } from 'marked';
 import AppCard from './AppCard.vue';
+import CommentSection from './CommentSection.vue';
+import AdZone from './AdZone.vue';
 
 const props = defineProps({ app: { type: Object, required: true } });
 
 const shotList = computed(() => (props.app.screenshots || []).filter(Boolean));
 const shotCount = computed(() => shotList.value.length);
+const detailsHtml = computed(() => (props.app.details ? marked.parse(props.app.details) : ''));
 const iconOk = ref(null);
 const viewerIdx = ref(-1);   // 大图查看器:>=0 表示打开
 
@@ -263,7 +267,10 @@ watch(
 </script>
 
 <template>
-  <div class="app-detail">
+  <div class="detail-wrap">
+    <!-- 详情页左右广告位:宽屏时显示在内容两侧,sticky 跟随滚动;窄屏自动隐藏 -->
+    <aside class="side-ad"><AdZone position="detailL" keep-on-search /></aside>
+    <div class="app-detail">
     <div class="nav-row">
       <button class="back-btn" @click="back">
         <svg class="arrow" viewBox="0 0 24 24" width="16" height="16">
@@ -311,6 +318,15 @@ watch(
         {{ app.downloadUrl ? '⬇ 下载安装' : '暂无下载地址' }}
       </button>
     </div>
+
+    <!-- Markdown 详情介绍 -->
+    <section v-if="detailsHtml" class="details-block">
+      <header class="sec-head">
+        <h2>应用详情</h2>
+        <span class="md-badge">Markdown</span>
+      </header>
+      <div class="md-body" v-html="detailsHtml"></div>
+    </section>
 
     <!-- 运行截图轮播 -->
     <section v-if="shotCount" class="shots-block">
@@ -387,6 +403,9 @@ watch(
       <button class="btn" @click="copyLink">📋 复制链接</button>
     </div>
 
+    <!-- 详情页广告位(后台「广告」里位置选「详情页」,与网站详情页共用) -->
+    <AdZone position="detail" keep-on-search />
+
     <!-- 同类型 APP 推荐 -->
     <section v-if="related.length" class="related">
       <h2>{{ relatedTitle }}</h2>
@@ -394,6 +413,8 @@ watch(
         <AppCard v-for="a in related" :key="a._id" :app="a" />
       </div>
     </section>
+
+    <CommentSection target-type="app" :target-id="app._id" />
 
     <!-- 大图查看器 -->
     <div v-if="viewerIdx >= 0" class="viewer" @click.self="closeViewer">
@@ -403,10 +424,29 @@ watch(
       <button v-if="shotCount > 1" class="v-nav next" title="下一张" @click.stop="stepViewer(1)">›</button>
       <span class="v-count">{{ viewerIdx + 1 }} / {{ shotCount }}</span>
     </div>
+    </div>
+    <aside class="side-ad"><AdZone position="detailR" keep-on-search /></aside>
   </div>
 </template>
 
 <style scoped>
+/* 详情页布局:宽屏时左右挂广告列(sticky),窄屏自动隐藏、内容居中 */
+.detail-wrap { display: flex; justify-content: center; gap: 20px; width: 100%; }
+.side-ad {
+  display: flex; align-items: flex-start; justify-content: center;
+  flex: 0 1 180px; max-width: 180px; min-width: 0; align-self: stretch;
+}
+.side-ad :deep(.ad-zone) {
+  position: sticky; top: 86px;
+  width: 100%; max-width: 180px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+@media (max-width: 900px) {
+  .detail-wrap { flex-wrap: wrap; gap: 12px; }
+  .app-detail { order: -1; flex: 1 1 100%; }
+  .side-ad { flex: 1 1 calc(50% - 6px); max-width: none; align-self: auto; }
+  .side-ad :deep(.ad-zone) { position: static; }
+}
 .app-detail {
   width: 100%; max-width: 900px; margin: 0 auto; padding: 20px 22px 40px;
 }
@@ -464,6 +504,48 @@ h1 { margin: 0; font-size: 22px; }
 }
 .dl-btn:hover { opacity: 0.9; }
 .dl-btn:disabled { background: var(--bg-soft); color: var(--text-soft); cursor: not-allowed; }
+
+/* ===== Markdown 详情介绍 ===== */
+.details-block {
+  margin-top: 18px; padding: 18px 22px;
+  border-radius: 18px; border: 1px solid var(--border);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 8%, var(--card)), var(--card));
+  box-shadow: var(--shadow); backdrop-filter: blur(8px);
+}
+.details-block .sec-head { margin-bottom: 10px; }
+.md-badge {
+  font-size: 11px; padding: 2px 8px; border-radius: 6px;
+  background: var(--accent-soft); color: var(--accent);
+}
+.details-block :deep(.md-body) { font-size: 13.5px; line-height: 1.8; color: var(--text); }
+.details-block :deep(.md-body > :first-child) { margin-top: 0; }
+.details-block :deep(.md-body > :last-child) { margin-bottom: 0; }
+.details-block :deep(.md-body h2) {
+  font-size: 18px; margin: 18px 0 8px;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.details-block :deep(.md-body h3) { font-size: 15px; margin: 14px 0 6px; color: var(--accent); }
+.details-block :deep(.md-body p) { margin: 8px 0; }
+.details-block :deep(.md-body blockquote) {
+  margin: 10px 0; padding: 8px 14px;
+  border-left: 3px solid var(--accent); border-radius: 0 10px 10px 0;
+  background: var(--accent-soft); color: var(--text-soft);
+}
+.details-block :deep(.md-body ul) { margin: 8px 0; padding-left: 22px; }
+.details-block :deep(.md-body li) { margin: 4px 0; }
+.details-block :deep(.md-body li::marker) { color: var(--accent); }
+.details-block :deep(.md-body code) {
+  padding: 2px 6px; border-radius: 6px;
+  background: var(--bg-soft); color: var(--accent); font-size: 12.5px;
+}
+.details-block :deep(.md-body pre) { background: var(--bg-soft); padding: 12px; border-radius: 10px; overflow: auto; }
+.details-block :deep(.md-body a) { color: var(--accent); text-decoration: underline; }
+.details-block :deep(.md-body hr) { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
+.details-block :deep(.md-body strong) { color: var(--accent); }
+.details-block :deep(.md-body em) { color: var(--text-soft); }
+.details-block :deep(.md-body table) { width: 100%; border-collapse: collapse; }
+.details-block :deep(.md-body th, .md-body td) { border: 1px solid var(--border); padding: 6px 10px; }
 
 /* ===== 截图轮播 ===== */
 .shots-block { margin-top: 22px; }

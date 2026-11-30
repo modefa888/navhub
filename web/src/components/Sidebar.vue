@@ -12,7 +12,7 @@ const items = computed(() =>
           key: `cat:${s.cat._id}`,
           jumpId: s.cat._id,
           icon: s.cat.icon,
-          img: '',
+          img: s.cat.image || '',
           name: s.cat.name,
           count: s.cat.siteCount || 0,
           cat: s.cat,

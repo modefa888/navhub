@@ -2,6 +2,7 @@ import { Router } from 'express';
 import AppCategory from '../models/AppCategory.js';
 import AppSubcategory from '../models/AppSubcategory.js';
 import App from '../models/App.js';
+import Layout from '../models/Layout.js';
 import { requireAuth } from '../middleware/auth.js';
 import { cacheGet, cacheSet, cacheClear } from '../utils/cache.js';
 
@@ -79,6 +80,9 @@ router.delete('/:id', requireAuth, async (req, res) => {
   if (!cat) return res.status(404).json({ message: 'APP 分类不存在' });
   await App.updateMany({ category: cat.name }, { $set: { category: '', subcategory: '' } });
   await AppSubcategory.deleteMany({ category: cat._id });
+  // 顺手清掉首页区块顺序里残留的这个分类 key,避免后台出现无主空壳区块
+  await Layout.updateMany({}, { $pull: { sections: `appcat:${cat.name}` } }).catch(() => {});
+  cacheClear('layout:');
   cacheClear('appcats:');
   cacheClear('appsubcats:');
   cacheClear('apps:');
