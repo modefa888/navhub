@@ -4,6 +4,7 @@ import { store, showToast, navigate } from '../store.js';
 import { api } from '../api.js';
 import { isLiked, toggleLikeLocal } from '../store.js';
 import { tagColor } from '../utils/tagcolor.js';
+import { categoryPath } from '../utils/categoryRoute.js';
 import { marked } from 'marked';
 import SiteCard from '../components/sites/SiteCard.vue';
 import AdZone from '../components/ads/AdZone.vue';
@@ -47,6 +48,30 @@ const category = computed(() =>
   store.categories.find((c) => c._id === (props.site.category?._id || props.site.category))
 );
 const detailsHtml = computed(() => (props.site.details ? marked.parse(props.site.details) : ''));
+
+// 详情页模块顺序:后台拖拽保存的 sectionOrder,兼容旧数据并自动补齐新模块
+const DETAIL_SECTIONS = ['hero', 'details', 'shot', 'stats', 'actions', 'related', 'comments'];
+const orderedSections = computed(() => {
+  const valid = new Set(DETAIL_SECTIONS);
+  const out = [];
+  (Array.isArray(props.site.sectionOrder) ? props.site.sectionOrder : []).forEach((key) => {
+    if (valid.has(key) && !out.includes(key)) out.push(key);
+  });
+  DETAIL_SECTIONS.forEach((key) => { if (!out.includes(key)) out.push(key); });
+  return out;
+});
+// 后台设置的隐藏模块:统一/独立模式由接口返回生效的 hiddenSections
+const hiddenSections = computed(() => new Set(
+  (Array.isArray(props.site.hiddenSections) ? props.site.hiddenSections : [])
+    .filter((key) => DETAIL_SECTIONS.includes(key))
+));
+const visibleSections = computed(() => orderedSections.value.filter((key) => !hiddenSections.value.has(key)));
+// 详情页广告只渲染一次:优先放在相关推荐前;相关推荐被隐藏时放在最后一个可见模块
+const adAnchor = computed(() =>
+  visibleSections.value.includes('related')
+    ? 'related'
+    : visibleSections.value[visibleSections.value.length - 1]
+);
 
 // ===== 热度体系:浏览×1 + 跳转访问×2 + 点赞×5,与后端 /top 口径一致 =====
 const likeCount = ref(props.site.likes || 0);
@@ -228,6 +253,9 @@ const back = () => {
   navigate('/');
   window.scrollTo({ top: 0 });
 };
+function goCategoryDetail(sub = '') {
+  if (category.value?.name) navigate(categoryPath('site', category.value.name, sub));
+}
 onBeforeUnmount(() => clearTimeout(shotTimer));
 
 // 点击分类标签:回主页并定位到该分类
@@ -302,14 +330,19 @@ async function copyLink() {
         返回
       </button>
       <!-- 面包屑:一级分类 / 二级分类,与 APP 详情页样式一致 -->
-      <span v-if="category" class="crumb">{{ category.name }}</span>
+      <template v-if="category">
+        <span class="crumb-sep">/</span>
+        <button class="crumb-pill" @click="goCategoryDetail()">🌐 {{ category.name }}</button>
+      </template>
       <template v-if="site.subcategory">
         <span class="crumb-sep">/</span>
-        <span class="cat-chip sub">📁 {{ site.subcategory }}</span>
+        <button class="crumb-pill" @click="goCategoryDetail(site.subcategory)">📁 {{ site.subcategory }}</button>
       </template>
     </div>
 
-    <div class="hero">
+    <!-- 详情页模块:顺序由后台拖拽保存的 sectionOrder 决定 -->
+    <template v-for="section in visibleSections" :key="section">
+    <div v-if="section === 'hero'" class="hero">
       <span class="thumb">
         <img :src="iconSrc" alt="" @load="iconOk = true" @error="iconOk = false" />
         <span v-if="iconOk !== true" class="fallback">{{ (site.name || '?').charAt(0).toUpperCase() }}</span>
@@ -346,7 +379,7 @@ async function copyLink() {
     </div>
 
     <!-- Markdown 详情介绍 -->
-    <section v-if="detailsHtml" class="details-block">
+    <section v-if="section === 'details' && detailsHtml" class="details-block">
       <header class="sec-head">
         <h2>网站详情</h2>
         <span class="md-badge">Markdown</span>
@@ -355,7 +388,7 @@ async function copyLink() {
     </section>
 
     <!-- 网站截图:有验证标记且未手动配置时,显示引导说明(访问按钮在下方操作区,不重复) -->
-    <div v-if="needVerify && !site.screenshot" class="shot shot-verify">
+    <div v-if="section === 'shot' && needVerify && !site.screenshot" class="shot shot-verify">
       <div class="sv-body">
         <span class="sv-ic">🔒</span>
         <b>该站点有访问验证</b>
@@ -363,7 +396,7 @@ async function copyLink() {
       </div>
     </div>
     <!-- 截图获取超时:显示提示卡,点击重试 -->
-    <div v-else-if="shotTimedOut" class="shot shot-verify shot-retry" title="点击重试" @click="retryShot">
+    <div v-else-if="section === 'shot' && shotTimedOut" class="shot shot-verify shot-retry" title="点击重试" @click="retryShot">
       <div class="sv-body">
         <span class="sv-ic">🖼</span>
         <b>截图暂时无法获取</b>
@@ -371,7 +404,7 @@ async function copyLink() {
       </div>
     </div>
     <div
-      v-else-if="shotSrc && shotOk !== false"
+      v-else-if="section === 'shot' && shotSrc && shotOk !== false"
       class="shot" :class="{ loading: shotLoading }"
       :title="shotLoading ? null : '访问网站'"
       @click="shotLoading ? undefined : visit()"
@@ -389,7 +422,7 @@ async function copyLink() {
     </div>
 
     <!-- 统计区 -->
-    <div class="stats">
+    <div v-if="section === 'stats'" class="stats">
       <div class="stat heat">
         <b>🔥 {{ heat }}</b>
         <span>热度<em v-if="rank">(全站第 {{ rank }})</em></span>
@@ -416,7 +449,7 @@ async function copyLink() {
       </div>
     </div>
 
-    <div class="actions">
+    <div v-if="section === 'actions'" class="actions">
       <button class="btn primary visit" @click="visit">🚀 访问网站</button>
       <button class="btn like" :class="{ liked }" @click="doLike">
         {{ liked ? '❤️ 已点赞' : '🤍 点赞' }}
@@ -424,41 +457,33 @@ async function copyLink() {
       <button class="btn" @click="copyLink">📋 复制链接</button>
     </div>
 
-    <!-- 详情页广告位(后台「广告」里位置选「详情页」) -->
-    <AdZone position="detail" keep-on-search />
+    <!-- 详情页广告位:每个页面只渲染一次,固定在相关推荐上方 -->
+    <AdZone v-if="section === adAnchor" position="detail" keep-on-search />
 
-    <section v-if="related.length" class="related">
+    <section v-if="section === 'related' && related.length" class="related">
       <h2>同分类推荐</h2>
       <div class="grid">
         <SiteCard v-for="s in related" :key="s._id" :site="s" />
       </div>
     </section>
 
-    <CommentSection target-type="site" :target-id="site._id" />
+    <CommentSection v-if="section === 'comments'" target-type="site" :target-id="site._id" />
+    </template>
   </div>
     <aside class="side-ad"><AdZone position="detailR" keep-on-search /></aside>
   </div>
 </template>
 
 <style scoped>
-/* 详情页布局:宽屏时左右挂广告列(sticky),窄屏自动隐藏、内容居中 */
-.detail-wrap { display: flex; justify-content: center; gap: 20px; width: 100%; }
-.side-ad {
-  display: flex; align-items: flex-start; justify-content: center;
-  flex: 0 1 180px; max-width: 180px; min-width: 0; align-self: stretch;
-}
-.side-ad :deep(.ad-zone) {
-  position: sticky; top: 86px;
-  width: 100%; max-width: 180px;
-  display: flex; flex-direction: column; gap: 10px;
-}
+/* 详情页布局:与文章详情页一致 —— 整体居中,左右广告列 sticky 跟随,窄屏隐藏 */
+.detail-wrap { display: flex; gap: 16px; align-items: flex-start; max-width: 1280px; margin: 0 auto; padding: 18px 22px; width: 100%; }
+.detail { flex: 1; min-width: 0; padding: 8px 0 40px; }
+.side-ad { flex: 0 0 180px; position: sticky; top: 88px; }
+/* 竖幅广告最高不超过视口一半,超出裁剪不变形 */
+.side-ad :deep(.ad-img img) { max-height: 50vh; object-fit: cover; }
 @media (max-width: 900px) {
-  .detail-wrap { flex-wrap: wrap; gap: 12px; }
-  .detail { order: -1; flex: 1 1 100%; }
-  .side-ad { flex: 1 1 calc(50% - 6px); max-width: none; align-self: auto; }
-  .side-ad :deep(.ad-zone) { position: static; }
+  .side-ad { display: none; }
 }
-.detail { width: 100%; max-width: 960px; margin: 0 auto; padding: 26px 22px 40px; min-width: 0; }
 
 /* 导航行:返回按钮 + 分类标签(面包屑) */
 .nav-row { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
@@ -681,8 +706,8 @@ async function copyLink() {
   transition: transform 0.15s, border-color 0.15s, background 0.15s;
 }
 .stat:hover { transform: translateY(-2px); border-color: var(--accent-soft); background: var(--panel-solid); }
-.stat b { font-size: 17px; display: flex; align-items: center; gap: 6px; }
-.stat span { font-size: 12px; color: var(--text-soft); }
+.stat b { font-size: 17px; display: flex; align-items: center; gap: 6px; height: 24px; line-height: 24px; }
+.stat span { font-size: 12px; line-height: 16px; color: var(--text-soft); }
 .stat span em { font-style: normal; color: var(--accent); }
 .stat.heat {
   background: linear-gradient(135deg, var(--accent-soft), transparent), color-mix(in srgb, var(--panel-solid) 62%, transparent);

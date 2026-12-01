@@ -6,7 +6,7 @@ import cors from 'cors';
 
 import apiRoutes from './routes/index.js';
 import { auditLog } from './middleware/audit.js';
-import { distDir, ensureUploadsDir } from './config/paths.js';
+import { distDir, publicDir, ensureUploadsDir } from './config/paths.js';
 
 const app = express();
 
@@ -16,6 +16,11 @@ app.use(express.json({ limit: '8mb' }));
 // 上传文件目录先于 SPA 回退挂载
 const uploadsDir = ensureUploadsDir();
 app.use('/uploads', express.static(uploadsDir, { maxAge: '7d' }));
+
+// 演示图片等 public 资源:构建时未复制进 dist,由后端直接托管
+if (fs.existsSync(publicDir)) {
+  app.use(express.static(publicDir, { maxAge: '1d', index: false }));
+}
 
 // API 路由:审计中间件先于业务路由,统一记录管理员写操作
 app.use('/api', auditLog);

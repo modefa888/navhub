@@ -12,7 +12,7 @@ router.get('/', async (req, res) => {
   const cached = cacheGet(cacheKey);
   if (cached) return res.json(cached);
   const doc = await Layout.findOne({ key }).lean();
-  const out = { key, sections: doc?.sections || [] };
+  const out = { key, sections: doc?.sections || [], hiddenSections: doc?.hiddenSections || [] };
   cacheSet(cacheKey, out);
   res.json(out);
 });
@@ -23,9 +23,17 @@ router.put('/', requireAuth, async (req, res) => {
   const sections = Array.isArray(req.body?.sections)
     ? req.body.sections.map((s) => String(s)).filter(Boolean).slice(0, 200)
     : [];
-  const doc = await Layout.findOneAndUpdate({ key }, { sections }, { upsert: true, new: true });
+  const hiddenSections = Array.isArray(req.body?.hiddenSections)
+    ? [...new Set(req.body.hiddenSections.map((s) => String(s).trim().slice(0, 60)).filter(Boolean))].slice(0, 200)
+    : [];
+  const doc = await Layout.findOneAndUpdate({ key }, { sections, hiddenSections }, { upsert: true, new: true });
   cacheClear('layout:');
-  res.json({ key: doc.key, sections: doc.sections });
+  // 详情页统一顺序变更时,对应列表缓存里的 sectionOrder 也要失效
+  if (key === 'site-detail') cacheClear('sites:');
+  if (key === 'app-detail') cacheClear('apps:');
+  if (key === 'media-detail') cacheClear('media:');
+  if (key === 'article-detail') cacheClear('articles:');
+  res.json({ key: doc.key, sections: doc.sections, hiddenSections: doc.hiddenSections });
 });
 
 export default router;

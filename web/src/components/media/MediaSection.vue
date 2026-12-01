@@ -2,6 +2,10 @@
 import { computed, ref } from 'vue';
 import { store } from '../../store.js';
 import MediaCard from './MediaCard.vue';
+import AdMediaCard from '../ads/AdMediaCard.vue';
+import { isAdVisible } from '../../composables/useAdClose.js';
+import { slotOf } from '../../utils/adSlot.js';
+import { cardAdOnPage } from '../../utils/cardAdScope.js';
 
 // 首页影视区:每个影视一级分类一个区块(区块顺序由后台分类页混排决定)
 const props = defineProps({
@@ -11,7 +15,31 @@ const props = defineProps({
 const activeSub = ref('');
 
 const medias = computed(() => store.medias.filter((m) => (m.category || '') === props.catName));
-const show = computed(() => !store.keyword.trim() && medias.value.length > 0);
+
+// 影视模拟卡片广告:与 APP 共用 appcard 类型 + appinline 位置,appCategory 指向影视分类名。
+// 只让目标确实是影视分类的广告进入本区块,避免 APP/文章 的卡片串进来。
+const mediaCatNames = computed(() => {
+  const set = new Set(store.mediaCategories.map((c) => c.name));
+  store.medias.forEach((m) => { if (m.category) set.add(m.category); });
+  return [...set];
+});
+const cardAds = computed(() =>
+  store.ads
+    .filter((a) => a.type === 'appcard' && a.position === 'appinline' && isAdVisible(a) && cardAdOnPage(a, 'home'))
+    .filter((a) => a.appCategory && mediaCatNames.value.includes(a.appCategory) && a.appCategory === props.catName)
+);
+
+// 影视卡片 + 广告卡片合并,按稳定随机位置插入
+const gridItems = computed(() => {
+  const arr = list.value.map((m) => ({ kind: 'media', data: m, key: 'm-' + m._id }));
+  cardAds.value.forEach((ad, i) => {
+    const at = Math.min(arr.length, Math.floor(slotOf(ad._id) * (arr.length + 1)) + i);
+    arr.splice(at, 0, { kind: 'ad', data: ad, key: 'ad-' + ad._id });
+  });
+  return arr;
+});
+
+const show = computed(() => !store.keyword.trim() && (medias.value.length > 0 || cardAds.value.length > 0));
 
 const cats = computed(() => {
   const list = [...new Set(medias.value.map((m) => m.subcategory).filter(Boolean))];
@@ -48,10 +76,13 @@ const list = computed(() =>
       >{{ c }}</button>
     </div>
 
-    <div v-if="list.length" class="media-grid">
-      <MediaCard v-for="m in list" :key="m._id" :media="m" />
+    <div v-if="gridItems.length" class="media-grid">
+      <template v-for="it in gridItems" :key="it.key">
+        <MediaCard v-if="it.kind === 'media'" :media="it.data" />
+        <AdMediaCard v-else :ad="it.data" />
+      </template>
     </div>
-    <div v-else class="empty">「{{ activeSub }}」下还没有影视分享</div>
+    <div v-else class="empty">「{{ activeSub || '全部' }}」下还没有影视分享</div>
   </section>
 </template>
 

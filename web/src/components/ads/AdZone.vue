@@ -48,13 +48,24 @@ const visibleList = computed(() => list.value.filter(adVisible));
 function trackClick(ad) {
   api.adClick(ad._id).catch(() => {});
 }
+// 独立广告位可指定宽高;0 表示按广告位自适应(后台默认会提示卡片尺寸 232×210)
+function adSizeStyle(ad) {
+  return {
+    '--ad-w': ad.width ? `${ad.width}px` : '',
+    '--ad-h': ad.height ? `${ad.height}px` : '',
+  };
+}
 </script>
 
 <template>
   <!-- 广告位不再随搜索隐藏:输入关键词筛选站内结果时同样展示广告 -->
   <div v-if="visibleList.length" class="ad-zone" :class="'adp-' + position">
     <template v-for="ad in visibleList" :key="ad._id">
-      <div class="ad-item-wrap" :class="{ 'has-close': ad.closable, 'is-image': ad.type === 'image' }">
+      <div
+        class="ad-item-wrap"
+        :class="{ 'has-close': ad.closable, 'is-image': ad.type === 'image', sized: ad.width || ad.height }"
+        :style="adSizeStyle(ad)"
+      >
         <!-- 图片 Banner -->
         <a
           v-if="ad.type === 'image' && ad.imageUrl && !imgBroken[ad._id]"
@@ -73,7 +84,7 @@ function trackClick(ad) {
           target="_blank" rel="noopener sponsored" :title="ad.title"
           @click="trackClick(ad)"
         >
-          <span class="ad-ico">📢</span>
+          <span class="ad-ico">{{ ad.icon || '📢' }}</span>
           <span class="ad-body">
             <b>{{ ad.title }}</b>
             <i v-if="ad.description">{{ ad.description }}</i>
@@ -83,7 +94,7 @@ function trackClick(ad) {
         </a>
 
         <!-- 自定义 HTML/JS 代码 -->
-        <div v-else-if="ad.type === 'html'" class="ad-item ad-html-wrap">
+        <div v-else-if="ad.type === 'html'" class="ad-item ad-html-wrap" @click="trackClick(ad)">
           <AdHtmlBox :code="ad.html" />
           <span class="ad-tag">广告</span>
         </div>
@@ -105,12 +116,21 @@ function trackClick(ad) {
 <style scoped>
 .ad-zone { display: flex; flex-direction: column; gap: 10px; }
 /* 与首页区块节奏保持一致 */
-.ad-zone.adp-banner, .ad-zone.adp-inline { margin-bottom: 34px; }
+.ad-zone.adp-banner, .ad-zone.adp-inline, .ad-zone.adp-appinline { margin-bottom: 34px; }
 .ad-zone.adp-footer { margin: 0 0 16px; }
 .ad-zone.adp-sidebar { margin-top: 14px; }
 .ad-zone.adp-detail { margin: 10px 0 12px; }
 
 .ad-item { position: relative; display: block; }
+/* 自定义尺寸:宽度限制为卡片宽,高度裁切为卡片高,避免图片横幅铺满整列 */
+.ad-item-wrap.sized { max-width: var(--ad-w, none); }
+.ad-item-wrap.sized .ad-img img {
+  height: var(--ad-h, auto); object-fit: cover;
+}
+.ad-item-wrap.sized .ad-text,
+.ad-item-wrap.sized .ad-html-wrap {
+  height: var(--ad-h, auto); box-sizing: border-box; overflow: hidden;
+}
 
 /* 可关闭广告:右上角关闭图标 */
 .ad-item-wrap { position: relative; }
@@ -182,7 +202,7 @@ function trackClick(ad) {
 
 /* 手机:图片广告的「广告」角标与关闭按钮叠在图片内部顶角(半透明胶囊),不额外占行也不挡正文 */
 @media (max-width: 640px) {
-  .ad-zone.adp-banner, .ad-zone.adp-inline { margin-bottom: 22px; }
+  .ad-zone.adp-banner, .ad-zone.adp-inline, .ad-zone.adp-appinline { margin-bottom: 22px; }
   /* 「广告」角标在左上角,关闭按钮在右上角 */
   .ad-img .ad-tag {
     top: 3px; left: 3px; right: auto; bottom: auto; margin: 0;

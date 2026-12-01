@@ -43,6 +43,10 @@ export const store = reactive({
   mediaSubcats: [],      // 影视二级分类
   medias: [],            // 影视分享(已上线)
   mediasLoading: true,   // 影视列表加载中(详情页直达时避免先渲染首页)
+  articleCategories: [], // 文章一级分类
+  articleSubcats: [],    // 文章二级分类
+  articles: [],          // 文章(已上线)
+  articlesLoading: true, // 文章列表加载中
   sites: [],
   topSites: [],
   ads: [],               // 已上线的广告(按位置过滤渲染)
@@ -92,6 +96,16 @@ function friendlyError(e) {
   return msg;
 }
 
+// 广告定时刷新:每分钟重拉一次公开广告(后端按投放时间段实时过滤),
+// 使定时上线/过期下线无需手动刷新页面即可生效;只启动一个定时器。
+let adRefreshTimer = null;
+function startAdAutoRefresh() {
+  if (adRefreshTimer) return;
+  adRefreshTimer = setInterval(() => {
+    api.ads().then((ads) => (store.ads = ads)).catch(() => {});
+  }, 60 * 1000);
+}
+
 export async function loadData(silent = false) {
   // silent:后台静默刷新,不触发 loading 闪烁、失败不弹全局错误(用于管理操作后)
   if (!silent) {
@@ -109,6 +123,8 @@ export async function loadData(silent = false) {
     store.topSites = topSites;
     // 广告 / APP 推荐是辅助内容,拉取失败不阻塞主数据展示
     api.ads().then((ads) => (store.ads = ads)).catch(() => {});
+    // 定时刷新广告:公开接口按时间段实时过滤,让到点上线/过期下线在已打开的页面上也能生效
+    startAdAutoRefresh();
     api.apps().then((apps) => (store.apps = apps)).catch(() => {}).finally(() => {
       store.appsLoading = false;
     });
@@ -121,6 +137,11 @@ export async function loadData(silent = false) {
     });
     api.mediaCategories().then((list) => (store.mediaCategories = list)).catch(() => {});
     api.mediaSubcategories().then((list) => (store.mediaSubcats = list)).catch(() => {});
+    api.articles().then((list) => (store.articles = list)).catch(() => {}).finally(() => {
+      store.articlesLoading = false;
+    });
+    api.articleCategories().then((list) => (store.articleCategories = list)).catch(() => {});
+    api.articleSubcategories().then((list) => (store.articleSubcats = list)).catch(() => {});
   } catch (e) {
     if (!silent) store.error = friendlyError(e);
   } finally {
@@ -277,6 +298,7 @@ export const homeSections = computed(() => {
   const catByKey = new Map(store.categories.map((c) => [`cat:${c._id}`, c]));
   const appMeta = new Map(store.appCategories.map((c) => [c.name, c]));
   const mediaMeta = new Map(store.mediaCategories.map((c) => [c.name, c]));
+  const articleMeta = new Map(store.articleCategories.map((c) => [c.name, c]));
 
   // APP 一级分类:分类目录里的顺序 + APP 实际用到的分类(目录外的按出现顺序补在后面)
   const appNames = [];
@@ -298,6 +320,16 @@ export const homeSections = computed(() => {
   store.mediaCategories.forEach((c) => addMediaName(c.name));
   store.medias.forEach((m) => addMediaName(m.category));
   const knownMediaNames = new Set(mediaNames);
+
+  // 文章一级分类:目录 + 实际使用的分类
+  const articleNames = [];
+  const addArticleName = (n) => {
+    const name = String(n || '').trim();
+    if (name && !articleNames.includes(name)) articleNames.push(name);
+  };
+  store.articleCategories.forEach((c) => addArticleName(c.name));
+  store.articles.forEach((a) => addArticleName(a.category));
+  const knownArticleNames = new Set(articleNames);
 
   const out = [];
   const used = new Set();
@@ -321,10 +353,18 @@ export const homeSections = computed(() => {
     out.push({ type: 'mediacat', key, name, meta: mediaMeta.get(name) || { name } });
   };
   const pushAllMedia = () => mediaNames.forEach(pushMedia);
+  const pushArticle = (name) => {
+    const key = `articlecat:${name}`;
+    if (used.has(key)) return;
+    used.add(key);
+    out.push({ type: 'articlecat', key, name, meta: articleMeta.get(name) || { name } });
+  };
+  const pushAllArticles = () => articleNames.forEach(pushArticle);
 
   order.forEach((k) => {
     if (k === 'app') return pushAllApps();          // 兼容旧配置:一个 'app' 代表全部 APP 区块
     if (k === 'media') return pushAllMedia();       // 兼容:一个 'media' 代表全部影视区块
+    if (k === 'article') return pushAllArticles();  // 兼容:一个 'article' 代表全部文章区块
     if (k.startsWith('appcat:')) {
       // 分类改名/删除后,顺序里可能残留 appcat:旧名,跳过这些空壳区块
       const name = k.slice(7);
@@ -336,13 +376,19 @@ export const homeSections = computed(() => {
       if (knownMediaNames.has(name)) pushMedia(name);
       return;
     }
+    if (k.startsWith('articlecat:')) {
+      const name = k.slice(11);
+      if (knownArticleNames.has(name)) pushArticle(name);
+      return;
+    }
     const cat = catByKey.get(k);
     if (cat) pushCat(cat);
   });
 
-  // 没配置过顺序的:网站分类按 order 追加,再补上 APP / 影视分类
+  // 没配置过顺序的:网站分类按 order 追加,再补上 APP / 影视 / 文章分类
   store.categories.forEach(pushCat);
   appNames.forEach(pushApp);
   mediaNames.forEach(pushMedia);
+  articleNames.forEach(pushArticle);
   return out;
 });

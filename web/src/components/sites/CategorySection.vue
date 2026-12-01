@@ -6,6 +6,7 @@ import SiteCard from './SiteCard.vue';
 import AdCard from '../ads/AdCard.vue';
 import { isAdVisible } from '../../composables/useAdClose.js';
 import { slotOf } from '../../utils/adSlot.js';
+import { cardAdOnPage } from '../../utils/cardAdScope.js';
 
 const props = defineProps({ category: { type: Object, required: true } });
 
@@ -72,7 +73,7 @@ watch([subs, () => props.category._id], () => {
 // 模拟卡片广告:混入本分类的网站网格;搜索时只要本分类还有匹配结果就照常混入,已关闭的不再占位
 const cardAds = computed(() => {
   if (store.keyword.trim() && !list.value.length) return [];
-  return store.ads.filter((a) => a.type === 'card' && a.afterCategory === props.category._id && isAdVisible(a));
+  return store.ads.filter((a) => a.type === 'card' && a.afterCategory === props.category._id && isAdVisible(a) && cardAdOnPage(a, 'home'));
 });
 
 // 网站卡片与广告卡片合并为一个列表,广告按随机位置插入(不再固定排在末尾)

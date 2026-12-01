@@ -1,0 +1,125 @@
+{
+  "kind": "ads",
+  "exportedAt": "2026-12-01T21:02:00.000Z",
+  "count": 10,
+  "note": "全站广告演示包，覆盖首页(banner/inline/sidebar/footer)、详情页(detail/detailL/detailR)、APP 区块(appinline)、网站网格模拟卡片(card)等广告位，含图片/文字/代码/模拟卡片四种类型。分类页左右竖幅(categoryL/categoryR)已由 category-ad-demo.json 覆盖，此处不再重复。可按 name|type|position 去重重复导入。",
+  "items": [
+    {
+      "name": "演示-首页顶部横幅",
+      "type": "image",
+      "position": "banner",
+      "title": "全站演示横幅",
+      "description": "首页顶部通栏广告位",
+      "imageUrl": "https://picsum.photos/seed/navhub-demo-banner/1200/200",
+      "linkUrl": "https://example.com/",
+      "enabled": true,
+      "order": 1
+    },
+    {
+      "name": "演示-首页分类之间",
+      "type": "text",
+      "position": "inline",
+      "title": "👋 欢迎使用全站广告演示",
+      "description": "首页各分类区块之间的文字卡片广告位，可关闭",
+      "linkUrl": "https://example.com/",
+      "closable": true,
+      "heat": 88,
+      "enabled": true,
+      "order": 1
+    },
+    {
+      "name": "演示-首页侧栏竖幅",
+      "type": "image",
+      "position": "sidebar",
+      "title": "侧栏广告",
+      "description": "首页右侧栏竖幅广告位",
+      "imageUrl": "https://picsum.photos/seed/navhub-demo-sidebar/190/600",
+      "linkUrl": "https://example.com/",
+      "enabled": true,
+      "order": 1
+    },
+    {
+      "name": "演示-首页页脚代码",
+      "type": "html",
+      "position": "footer",
+      "title": "页脚代码广告",
+      "description": "首页页脚上方的自定义代码广告位",
+      "html": "<div style='padding:14px 18px;border:1px dashed #d0d7de;border-radius:10px;background:#fafbfc;color:#444;font-size:13px;text-align:center'>📢 这里是页脚代码广告位（HTML），可在后台替换成任意代码</div>",
+      "enabled": true,
+      "order": 1
+    },
+    {
+      "name": "演示-详情页通栏",
+      "type": "text",
+      "position": "detail",
+      "title": "📄 详情页通栏广告位",
+      "description": "详情页「同分类推荐」上方的通栏广告位",
+      "linkUrl": "https://example.com/",
+      "heat": 66,
+      "enabled": true,
+      "order": 1
+    },
+    {
+      "name": "演示-详情页左侧竖幅",
+      "type": "image",
+      "position": "detailL",
+      "title": "详情页左侧广告",
+      "description": "详情页宽屏时左侧 sticky 竖幅广告位",
+      "imageUrl": "https://picsum.photos/seed/navhub-demo-detaill/180/1200",
+      "linkUrl": "https://example.com/",
+      "enabled": true,
+      "order": 1
+    },
+    {
+      "name": "演示-详情页右侧竖幅",
+      "type": "image",
+      "position": "detailR",
+      "title": "详情页右侧广告",
+      "description": "详情页宽屏时右侧 sticky 竖幅广告位",
+      "imageUrl": "https://picsum.photos/seed/navhub-demo-detailr/180/1200",
+      "linkUrl": "https://example.com/",
+      "enabled": true,
+      "order": 1
+    },
+    {
+      "name": "演示-APP区块模拟卡片",
+      "type": "appcard",
+      "position": "appinline",
+      "appCategory": "游戏",
+      "title": "🎮 精选游戏推荐",
+      "description": "混入 APP 分类网格的模拟卡片广告位",
+      "imageUrl": "https://picsum.photos/seed/navhub-demo-appcard/800/450",
+      "linkUrl": "https://example.com/",
+      "heat": 99,
+      "enabled": true,
+      "order": 1,
+      "scope": "home"
+    },
+    {
+      "name": "演示-网站分类模拟卡片",
+      "type": "card",
+      "position": "inline",
+      "afterCategory": "6b0bc47e1190787beab36c00",
+      "title": "🌟 站长推荐",
+      "description": "混入网站分类网格的模拟卡片广告位",
+      "imageUrl": "https://picsum.photos/seed/navhub-demo-card/120/120",
+      "linkUrl": "https://example.com/",
+      "heat": 97,
+      "enabled": true,
+      "order": 1,
+      "scope": "home"
+    },
+    {
+      "name": "演示-限时活动",
+      "type": "text",
+      "position": "inline",
+      "title": "🎉 限时活动上线",
+      "description": "演示广告定时上下线：设置 startAt / endAt 后到期自动下线",
+      "linkUrl": "https://example.com/",
+      "closable": true,
+      "heat": 100,
+      "enabled": true,
+      "order": 2
+    }
+  ]
+}

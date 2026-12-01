@@ -1,26 +1,44 @@
 <script setup>
-import { ref, reactive, computed, watch, nextTick, onBeforeUnmount } from 'vue';
+import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount, h } from 'vue';
 import { store, homeSections, showToast, loadData, logout, navigate } from '../../store.js';
 import SelectMenu from '../common/SelectMenu.vue';
 import ConfirmDialog from '../common/ConfirmDialog.vue';
 import AdZone from '../ads/AdZone.vue';
 import AdCard from '../ads/AdCard.vue';
 import AdAppCard from '../ads/AdAppCard.vue';
+import AdMediaCard from '../ads/AdMediaCard.vue';
+import AdArticleCard from '../ads/AdArticleCard.vue';
+import AdPreviewItem from '../ads/AdPreviewItem.vue';
 import SiteCard from '../sites/SiteCard.vue';
 import AppCard from '../apps/AppCard.vue';
 import MediaAdmin from './MediaAdmin.vue';
+import ArticleAdmin from './ArticleAdmin.vue';
 import TagInput from '../common/TagInput.vue';
 import { marked } from 'marked';
 import { api, getToken } from '../../api.js';
 import { tagColor } from '../../utils/tagcolor.js';
+import { cardAdOnPage } from '../../utils/cardAdScope.js';
 import { chinaProvinces, chinaJd, chinaSouthFrame, chinaSouthJd, normalizeProvince, PROVINCE_LABELS } from '../../utils/chinaMap.js';
 
 const emit = defineEmits(['close']);
 // page=true:作为独立页面渲染(设置页);false:右侧抽屉(未再使用,保留兼容)
 const props = defineProps({ page: { type: Boolean, default: false } });
-const tab = ref('sites');
+// 当前模块:写入 localStorage,刷新 /settings 后自动恢复到上次打开的模块(如 APP)
+const ADMIN_TAB_KEY = 'navhub_admin_tab';
+const VALID_TABS = ['sites', 'cats', 'ads', 'apps', 'media', 'articles', 'comments', 'import', 'log', 'dash', 'wap', 'account'];
+function readSavedTab() {
+  try {
+    const saved = localStorage.getItem(ADMIN_TAB_KEY);
+    return VALID_TABS.includes(saved) ? saved : 'sites';
+  } catch { return 'sites'; }
+}
+const tab = ref(readSavedTab());
+watch(tab, (v) => {
+  try { localStorage.setItem(ADMIN_TAB_KEY, v); } catch { /* 隐私模式忽略 */ }
+});
 const filterCat = ref('');
 const mediaAdminRef = ref(null);
+const articleAdminRef = ref(null);
 
 // 评论管理
 const comments = ref([]);
@@ -66,6 +84,7 @@ watch(tab, (v) => {
   if (v === 'dash') loadData(true);
   if (v === 'wap') loadWapStats();
   if (v === 'media') mediaAdminRef.value?.load();
+  if (v === 'articles') articleAdminRef.value?.load();
 });
 async function deleteComment(c) {
   if (!(await confirmRef.value.confirm({
@@ -258,7 +277,7 @@ function onBackdrop() {
 }
 
 /* ===== 数据备份(JSON):网站 / APP / 影视 / 广告 的导出与导入 ===== */
-const KIND_LABEL = { sites: '网站', apps: 'APP', media: '影视', ads: '广告' };
+const KIND_LABEL = { sites: '网站', apps: 'APP', media: '影视', articles: '文章', ads: '广告' };
 const jsonModeOptions = [
   { value: 'merge', label: '合并模式(跳过已存在)' },
   { value: 'replace', label: '覆盖模式(清空后导入)' },
@@ -273,6 +292,7 @@ const EXPORT_META = {
   sites: { label: '网站数据', icon: '🌐', desc: '网站、分类与访问统计' },
   apps: { label: 'APP 数据', icon: '📱', desc: '应用、分类与截图信息' },
   media: { label: '影视分享数据', icon: '🎬', desc: '影视条目、分类、海报与分享链接' },
+  articles: { label: '文章数据', icon: '📰', desc: '文章、分类、封面与正文' },
   ads: { label: '广告数据', icon: '📣', desc: '广告位、投放内容与排序' },
 };
 const exportKinds = Object.entries(EXPORT_META).map(([value, meta]) => ({ value, ...meta }));
@@ -419,8 +439,9 @@ function confirmExportDownload() {
 
 // 从导出文件结构自动识别数据类型
 function detectJsonKind(items, declared) {
-  if (['sites', 'apps', 'media', 'ads'].includes(declared)) return declared;
+  if (['sites', 'apps', 'media', 'articles', 'ads'].includes(declared)) return declared;
   const s = items[0] || {};
+  if ('cover' in s && 'details' in s && !('poster' in s) && !('backdrop' in s)) return 'articles';
   if ('poster' in s || 'backdrop' in s || 'links' in s || 'cast' in s) return 'media';
   if ('screenshots' in s || 'platform' in s || 'downloadUrl' in s) return 'apps';
   if ('type' in s && 'position' in s) return 'ads';
@@ -724,12 +745,18 @@ async function saveOrder(ctx) {
         .filter((x) => x.type === 'mediacat')
         .map((x) => x.meta?._id)
         .filter(Boolean);
+      const articleCatIds = homeSections.value
+        .filter((x) => x.type === 'articlecat')
+        .map((x) => x.meta?._id)
+        .filter(Boolean);
       const catById = new Map(store.categories.map((c) => [c._id, c]));
       store.categories = catIds.map((id) => catById.get(id)).filter(Boolean);
       const appById = new Map(store.appCategories.map((c) => [c._id, c]));
       store.appCategories = appCatIds.map((id) => appById.get(id)).filter(Boolean);
       const mediaById = new Map(store.mediaCategories.map((c) => [c._id, c]));
       store.mediaCategories = mediaCatIds.map((id) => mediaById.get(id)).filter(Boolean);
+      const articleById = new Map(store.articleCategories.map((c) => [c._id, c]));
+      store.articleCategories = articleCatIds.map((id) => articleById.get(id)).filter(Boolean);
       await Promise.all([
         api.reorderCategories(catIds.map((id, i) => ({ _id: id, order: i }))).catch(() => {}),
         appCatIds.length
@@ -737,6 +764,9 @@ async function saveOrder(ctx) {
           : Promise.resolve(),
         mediaCatIds.length
           ? api.reorderMediaCategories(mediaCatIds.map((id, i) => ({ _id: id, order: i }))).catch(() => {})
+          : Promise.resolve(),
+        articleCatIds.length
+          ? api.reorderArticleCategories(articleCatIds.map((id, i) => ({ _id: id, order: i }))).catch(() => {})
           : Promise.resolve(),
       ]);
       showToast('首页区块顺序已保存');
@@ -746,9 +776,300 @@ async function saveOrder(ctx) {
   }
 }
 
+/* ===== 详情页模块顺序:网站 / APP 共用一套拖拽逻辑(与影视模块一致) ===== */
+// 注意:这些常量必须在使用它们的表单之前初始化,否则会触发 TDZ 错误
+const SITE_SECTIONS = [
+  { key: 'hero', label: '网站信息', icon: '🖼️' },
+  { key: 'details', label: '网站详情', icon: '📝' },
+  { key: 'shot', label: '网站截图', icon: '🖼' },
+  { key: 'stats', label: '数据统计', icon: '📊' },
+  { key: 'actions', label: '操作按钮', icon: '⚡' },
+  { key: 'related', label: '同分类推荐', icon: '🧩' },
+  { key: 'comments', label: '评论区', icon: '💬' },
+];
+const APP_SECTIONS = [
+  { key: 'hero', label: '应用信息', icon: '📱' },
+  { key: 'details', label: '应用详情', icon: '📝' },
+  { key: 'netdisk', label: '网盘资源', icon: '📦' },
+  { key: 'shots', label: '运行截图', icon: '🎞️' },
+  { key: 'stats', label: '数据统计', icon: '📊' },
+  { key: 'actions', label: '操作按钮', icon: '⚡' },
+  { key: 'related', label: '同类推荐', icon: '🧩' },
+  { key: 'comments', label: '评论区', icon: '💬' },
+];
+function normalizeSections(order, options) {
+  const valid = new Set(options.map((s) => s.key));
+  const out = [];
+  (Array.isArray(order) ? order : []).forEach((key) => {
+    if (valid.has(key) && !out.includes(key)) out.push(key);
+  });
+  // 新增模块按默认相对位置插入,旧数据里不会跑到评论区后面
+  options.forEach((s, idx) => {
+    if (out.includes(s.key)) return;
+    let at = -1;
+    for (let i = idx - 1; i >= 0; i -= 1) {
+      const found = out.indexOf(options[i].key);
+      if (found >= 0) { at = found + 1; break; }
+    }
+    if (at < 0) at = Math.min(idx, out.length);
+    out.splice(at, 0, s.key);
+  });
+  return out;
+}
+function sameSectionOrder(a, b) {
+  return Array.isArray(a) && Array.isArray(b)
+    && a.length === b.length && a.every((key, i) => key === b[i]);
+}
+// 隐藏模块:去重并只保留该类详情页已知模块
+function normalizeHiddenSections(value, options) {
+  const valid = new Set(options.map((s) => s.key));
+  const out = [];
+  (Array.isArray(value) ? value : []).forEach((key) => {
+    if (valid.has(key) && !out.includes(key)) out.push(key);
+  });
+  return out;
+}
+function sameHiddenSections(a, b, options) {
+  return sameSectionOrder(
+    [...normalizeHiddenSections(a, options)].sort(),
+    [...normalizeHiddenSections(b, options)].sort()
+  );
+}
+// APP 网盘链接:名称 / 地址 / 提取码三项,与下载地址独立
+const emptyAppNetdisk = () => ({ label: '百度网盘', url: '', code: '' });
+function normalizeAppNetdisks(list) {
+  const arr = (Array.isArray(list) ? list : [])
+    .map((l) => ({
+      label: String(l?.label || '').trim().slice(0, 30),
+      url: String(l?.url || '').trim(),
+      code: String(l?.code || '').trim().slice(0, 20),
+    }))
+    .filter((l) => l.url)
+    .slice(0, 8);
+  return arr.length ? arr : [emptyAppNetdisk()];
+}
+
+/* ===== 网站详情页统一顺序:全站共用一份,单个网站可切换为独立排序 ===== */
+const SITE_SECTION_LAYOUT_KEY = 'site-detail';
+const globalSiteSections = ref(normalizeSections([], SITE_SECTIONS));
+const globalSiteHidden = ref([]);
+const globalSectionsLoaded = ref(false);
+const globalSectionModalOpen = ref(false);
+const globalSectionSaving = ref(false);
+const globalSectionDirty = ref(false);
+async function loadGlobalSiteSections(force = false) {
+  if (globalSectionsLoaded.value && !force) return;
+  try {
+    const layout = await api.layout(SITE_SECTION_LAYOUT_KEY);
+    globalSiteSections.value = normalizeSections(layout?.sections, SITE_SECTIONS);
+    globalSiteHidden.value = normalizeHiddenSections(layout?.hiddenSections, SITE_SECTIONS);
+    globalSectionsLoaded.value = true;
+  } catch (e) {
+    showToast(e.message || '统一排序加载失败,已使用默认顺序');
+  }
+}
+async function openGlobalSectionModal() {
+  await loadGlobalSiteSections();
+  globalSectionModalOpen.value = true;
+}
+async function saveGlobalSiteSections() {
+  if (globalSectionSaving.value) return;
+  globalSectionSaving.value = true;
+  try {
+    const sections = normalizeSections(globalSiteSections.value, SITE_SECTIONS);
+    const hidden = normalizeHiddenSections(globalSiteHidden.value, SITE_SECTIONS);
+    await api.saveLayout({ key: SITE_SECTION_LAYOUT_KEY, sections, hiddenSections: hidden });
+    globalSiteSections.value = sections;
+    globalSiteHidden.value = hidden;
+    globalSectionDirty.value = false;
+    // 本地缓存同步,不必重新拉取整站数据
+    store.sites.forEach((s) => {
+      if (s.useGlobalSections !== false) {
+        s.sectionOrder = [...sections];
+        s.hiddenSections = [...hidden];
+      }
+    });
+    if (siteForm.useGlobalSections) {
+      siteForm.sectionOrder = [...sections];
+      siteForm.hiddenSections = [...hidden];
+    }
+    showToast('全站详情页统一排序已保存');
+    globalSectionModalOpen.value = false;
+  } catch (e) {
+    showToast(e.message || '统一排序保存失败');
+  } finally {
+    globalSectionSaving.value = false;
+  }
+}
+function resetGlobalSiteSections() {
+  globalSiteSections.value = normalizeSections([], SITE_SECTIONS);
+  globalSiteHidden.value = [];
+  globalSectionDirty.value = false;
+  showToast('已恢复网站默认排序，点击保存后生效');
+}
+/* ===== APP 详情页统一顺序:全站共用一份,单个 APP 可切换为独立排序 ===== */
+const APP_SECTION_LAYOUT_KEY = 'app-detail';
+const globalAppSections = ref(normalizeSections([], APP_SECTIONS));
+const globalAppHidden = ref([]);
+const globalAppSectionsLoaded = ref(false);
+const globalAppModalOpen = ref(false);
+const globalAppSaving = ref(false);
+const globalAppDirty = ref(false);
+async function loadGlobalAppSections(force = false) {
+  if (globalAppSectionsLoaded.value && !force) return;
+  try {
+    const layout = await api.layout(APP_SECTION_LAYOUT_KEY);
+    globalAppSections.value = normalizeSections(layout?.sections, APP_SECTIONS);
+    globalAppHidden.value = normalizeHiddenSections(layout?.hiddenSections, APP_SECTIONS);
+    globalAppSectionsLoaded.value = true;
+  } catch (e) {
+    showToast(e.message || 'APP 统一排序加载失败,已使用默认顺序');
+  }
+}
+async function openGlobalAppModal() {
+  await loadGlobalAppSections();
+  globalAppModalOpen.value = true;
+}
+async function saveGlobalAppSections() {
+  if (globalAppSaving.value) return;
+  globalAppSaving.value = true;
+  try {
+    const sections = normalizeSections(globalAppSections.value, APP_SECTIONS);
+    const hidden = normalizeHiddenSections(globalAppHidden.value, APP_SECTIONS);
+    await api.saveLayout({ key: APP_SECTION_LAYOUT_KEY, sections, hiddenSections: hidden });
+    globalAppSections.value = sections;
+    globalAppHidden.value = hidden;
+    globalAppDirty.value = false;
+    store.apps.forEach((a) => {
+      if (a.useGlobalSections !== false) {
+        a.sectionOrder = [...sections];
+        a.hiddenSections = [...hidden];
+      }
+    });
+    adminApps.value.forEach((a) => {
+      if (a.useGlobalSections !== false) {
+        a.sectionOrder = [...sections];
+        a.hiddenSections = [...hidden];
+      }
+    });
+    if (appForm.useGlobalSections) {
+      appForm.sectionOrder = [...sections];
+      appForm.hiddenSections = [...hidden];
+    }
+    showToast('APP 详情页统一排序已保存');
+    globalAppModalOpen.value = false;
+  } catch (e) {
+    showToast(e.message || 'APP 统一排序保存失败');
+  } finally {
+    globalAppSaving.value = false;
+  }
+}
+function resetGlobalAppSections() {
+  globalAppSections.value = normalizeSections([], APP_SECTIONS);
+  globalAppHidden.value = [];
+  globalAppDirty.value = false;
+  showToast('已恢复 APP 默认排序，点击保存后生效');
+}
+
+const sectionOptionsOf = (type) => (String(type).startsWith('app') ? APP_SECTIONS : SITE_SECTIONS);
+function sectionLabel(key, type) {
+  const list = sectionOptionsOf(type);
+  return list.find((s) => s.key === key)?.label || key;
+}
+function sectionIcon(key, type) {
+  const list = sectionOptionsOf(type);
+  return list.find((s) => s.key === key)?.icon || '•';
+}
+const dragSectionType = ref('');
+const dragSectionKey = ref('');
+const dragSectionOver = ref('');
+function onSectionDragStart(e, key, type) {
+  dragSectionType.value = type;
+  dragSectionKey.value = key;
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', key);
+}
+function onSectionDragOver(e, key, type) {
+  e.preventDefault();
+  if (dragSectionType.value !== type) return;
+  dragSectionOver.value = key;
+}
+function onSectionDrop(e, key, type) {
+  e.preventDefault();
+  const from = dragSectionKey.value || e.dataTransfer.getData('text/plain');
+  const isSameType = dragSectionType.value === type;
+  onSectionDragEnd();
+  if (!isSameType || !from || from === key) return;
+  const isApp = String(type).startsWith('app');
+  const form = isApp ? appForm : siteForm;
+  const options = isApp ? APP_SECTIONS : SITE_SECTIONS;
+  const globalRef = isApp ? globalAppSections : globalSiteSections;
+  const globalHiddenRef = isApp ? globalAppHidden : globalSiteHidden;
+  const dirtyRef = isApp ? globalAppDirty : globalSectionDirty;
+  const isGlobalModal = type.endsWith('-global');
+  // 编辑弹窗里的拖动始终只改当前条目;要改全站顺序请用列表上的「全站详情页排序」
+  const source = isGlobalModal ? globalRef.value : form.sectionOrder;
+  const arr = normalizeSections(source, options).filter((k) => k !== from);
+  const target = arr.indexOf(key);
+  if (target < 0) return;
+  arr.splice(target, 0, from);
+  if (isGlobalModal) {
+    globalRef.value = arr;
+    dirtyRef.value = true;
+    return;
+  }
+  form.sectionOrder = arr;
+  form.customSectionOrder = [...arr];
+  form.customHiddenSections = normalizeHiddenSections(form.hiddenSections, options);
+  // 顺序或隐藏项与全站设置不一致时,自动切换为当前条目的独立排序
+  if (!sameSectionOrder(arr, normalizeSections(globalRef.value, options))
+    || !sameHiddenSections(form.hiddenSections, globalHiddenRef.value, options)) {
+    form.useGlobalSections = false;
+  }
+}
+function onSectionDragEnd() {
+  dragSectionType.value = '';
+  dragSectionKey.value = '';
+  dragSectionOver.value = '';
+}
+// 编辑弹窗里切换显示/隐藏:只改当前条目,与全局不同就切到独立模式
+function toggleSectionHidden(key, type) {
+  const isApp = String(type).startsWith('app');
+  const form = isApp ? appForm : siteForm;
+  const options = isApp ? APP_SECTIONS : SITE_SECTIONS;
+  const globalRef = isApp ? globalAppHidden : globalSiteHidden;
+  const arr = normalizeHiddenSections(form.hiddenSections, options);
+  const i = arr.indexOf(key);
+  if (i >= 0) arr.splice(i, 1); else arr.push(key);
+  form.hiddenSections = arr;
+  form.customHiddenSections = [...arr];
+  if (!sameHiddenSections(arr, globalRef.value, options)) form.useGlobalSections = false;
+}
+// 全站排序弹窗里切换显示/隐藏:写入 Layout,保存后对所有条目生效
+function toggleGlobalSectionHidden(key, type) {
+  const isApp = String(type).startsWith('app');
+  const options = isApp ? APP_SECTIONS : SITE_SECTIONS;
+  const globalRef = isApp ? globalAppHidden : globalSiteHidden;
+  const dirtyRef = isApp ? globalAppDirty : globalSectionDirty;
+  const arr = normalizeHiddenSections(globalRef.value, options);
+  const i = arr.indexOf(key);
+  if (i >= 0) arr.splice(i, 1); else arr.push(key);
+  globalRef.value = arr;
+  dirtyRef.value = true;
+}
+
 /* ===== 网站 CRUD ===== */
-const siteForm = reactive({ _id: '', name: '', url: '', description: '', details: '', icon: '', tags: '', screenshot: '', needVerify: false, categoryId: '', subcategory: '' });
+const siteForm = reactive({
+  _id: '', name: '', url: '', description: '', details: '', icon: '', tags: '', screenshot: '',
+  needVerify: false, categoryId: '', subcategory: '',
+  useGlobalSections: true,
+  sectionOrder: normalizeSections([], SITE_SECTIONS),
+  customSectionOrder: normalizeSections([], SITE_SECTIONS), // 独立排序的备份,切回统一时保留
+  hiddenSections: [],
+  customHiddenSections: [], // 独立隐藏项的备份
+});
 const siteFormCat = ref('');
+const siteOrderedSections = computed(() => normalizeSections(siteForm.sectionOrder, SITE_SECTIONS));
 const fetching = ref(false);
 // 当前一级分类下已有的二级分类(目录 + 站点实际用到的,合并后可直接点选)
 const subOptionsOfCat = computed(() => {
@@ -775,7 +1096,7 @@ watch(siteFormCat, () => {
 // 标签输入串 → 数组(逗号/顿号/空格分隔,单个 ≤20 字,最多 8 个)
 function tagsToArray(str) {
   return String(str || '')
-    .split(/[,,、;；\s]+/)
+    .split(/[,，、;；\s]+/)
     .map((t) => t.trim().slice(0, 20))
     .filter(Boolean)
     .slice(0, 8);
@@ -889,13 +1210,27 @@ const previewSrc = computed(() => {
 });
 watch([() => siteForm.icon, () => siteForm.url], () => (previewOk.value = null));
 
-function openAddSite(catId) {
-  Object.assign(siteForm, { _id: '', name: '', url: '', description: '', details: '', icon: '', tags: '', screenshot: '', needVerify: false, subcategory: '' });
+async function openAddSite(catId) {
+  tab.value = 'sites'; // 从「添加网站」入口进来,背景切回网站模块
+  await loadGlobalSiteSections();
+  Object.assign(siteForm, {
+    _id: '', name: '', url: '', description: '', details: '', icon: '', tags: '', screenshot: '',
+    needVerify: false, subcategory: '', useGlobalSections: true,
+    sectionOrder: [...globalSiteSections.value],
+    customSectionOrder: normalizeSections([], SITE_SECTIONS),
+    hiddenSections: [...globalSiteHidden.value],
+    customHiddenSections: [],
+  });
+  globalSectionDirty.value = false;
   siteFormCat.value = catId || store.categories[0]?._id || '';
   syncSitePreview();
   siteModalOpen.value = true;
 }
-function openEditSite(site) {
+async function openEditSite(site) {
+  await loadGlobalSiteSections();
+  const useGlobal = site.useGlobalSections !== false;
+  const custom = normalizeSections(site.customSectionOrder || site.sectionOrder, SITE_SECTIONS);
+  const customHidden = normalizeHiddenSections(site.customHiddenSections || site.hiddenSections, SITE_SECTIONS);
   Object.assign(siteForm, {
     _id: site._id,
     name: site.name,
@@ -907,10 +1242,28 @@ function openEditSite(site) {
     screenshot: site.screenshot || '',
     needVerify: site.needVerify === true,
     subcategory: site.subcategory || '',
+    useGlobalSections: useGlobal,
+    sectionOrder: useGlobal ? [...globalSiteSections.value] : custom,
+    customSectionOrder: custom,
+    hiddenSections: useGlobal ? [...globalSiteHidden.value] : customHidden,
+    customHiddenSections: customHidden,
   });
+  globalSectionDirty.value = false;
   siteFormCat.value = site.category?._id || site.category;
   syncSitePreview();
   siteModalOpen.value = true;
+}
+// 切换排序模式:统一 ↔ 独立(切换时保留各自的顺序,不丢失)
+function onSiteSectionModeChange() {
+  if (siteForm.useGlobalSections) {
+    siteForm.customSectionOrder = normalizeSections(siteForm.sectionOrder, SITE_SECTIONS);
+    siteForm.customHiddenSections = normalizeHiddenSections(siteForm.hiddenSections, SITE_SECTIONS);
+    siteForm.sectionOrder = [...globalSiteSections.value];
+    siteForm.hiddenSections = [...globalSiteHidden.value];
+  } else {
+    siteForm.sectionOrder = normalizeSections(siteForm.customSectionOrder, SITE_SECTIONS);
+    siteForm.hiddenSections = normalizeHiddenSections(siteForm.customHiddenSections, SITE_SECTIONS);
+  }
 }
 const siteModalOpen = ref(false);
 
@@ -1001,25 +1354,72 @@ function bumpSiteCount(catId, delta) {
 
 async function saveSite() {
   try {
-    const payload = { ...siteForm, tags: tagsToArray(siteForm.tags), categoryId: siteFormCat.value };
+    const { customSectionOrder: _ignored, customHiddenSections: _ignoredHidden, ...formRest } = siteForm;
+    const useGlobal = siteForm.useGlobalSections !== false;
+    const customOrder = normalizeSections(
+      useGlobal ? siteForm.customSectionOrder : siteForm.sectionOrder,
+      SITE_SECTIONS
+    );
+    const customHidden = normalizeHiddenSections(
+      useGlobal ? siteForm.customHiddenSections : siteForm.hiddenSections,
+      SITE_SECTIONS
+    );
+    const payload = {
+      ...formRest,
+      tags: tagsToArray(siteForm.tags),
+      sectionOrder: customOrder, // 统一模式下保留该站原来的独立顺序,不覆盖
+      hiddenSections: customHidden,
+      useGlobalSections: useGlobal,
+      categoryId: siteFormCat.value,
+    };
+    const saved = siteForm._id
+      ? await api.updateSite(siteForm._id, payload)
+      : await api.createSite(payload);
+
+    // 若在全站排序弹窗里改过配置:随本次保存一起写入 Layout
+    if (globalSectionDirty.value) {
+      const sections = normalizeSections(globalSiteSections.value, SITE_SECTIONS);
+      const hidden = normalizeHiddenSections(globalSiteHidden.value, SITE_SECTIONS);
+      await api.saveLayout({ key: SITE_SECTION_LAYOUT_KEY, sections, hiddenSections: hidden });
+      globalSiteSections.value = sections;
+      globalSiteHidden.value = hidden;
+      globalSectionDirty.value = false;
+      store.sites.forEach((s) => {
+        if (s.useGlobalSections !== false) {
+          s.sectionOrder = [...sections];
+          s.hiddenSections = [...hidden];
+        }
+      });
+    }
+
+    const effective = {
+      ...saved,
+      useGlobalSections: saved.useGlobalSections !== false,
+      customSectionOrder: normalizeSections(saved.sectionOrder, SITE_SECTIONS),
+      customHiddenSections: normalizeHiddenSections(saved.hiddenSections, SITE_SECTIONS),
+      hiddenSections: saved.useGlobalSections !== false
+        ? [...globalSiteHidden.value]
+        : normalizeHiddenSections(saved.hiddenSections, SITE_SECTIONS),
+      sectionOrder: saved.useGlobalSections !== false
+        ? [...globalSiteSections.value]
+        : normalizeSections(saved.sectionOrder, SITE_SECTIONS),
+    };
     if (siteForm._id) {
-      const updated = await api.updateSite(siteForm._id, payload);
-      const i = store.sites.findIndex((s) => s._id === updated._id);
+      const i = store.sites.findIndex((s) => s._id === effective._id);
       if (i !== -1) {
         const oldCatId = String(store.sites[i].category?._id || store.sites[i].category);
-        const newCatId = String(updated.category);
-        store.sites[i] = withCategory(updated);
+        const newCatId = String(effective.category);
+        store.sites[i] = withCategory(effective);
         if (oldCatId !== newCatId) {
           bumpSiteCount(oldCatId, -1);
           bumpSiteCount(newCatId, 1);
         }
       }
       // 热门区同步
-      const t = store.topSites.find((x) => x._id === updated._id);
-      if (t) Object.assign(t, withCategory(updated));
+      const t = store.topSites.find((x) => x._id === effective._id);
+      if (t) Object.assign(t, withCategory(effective));
     } else {
-      const created = await api.createSite(payload);
-      store.sites.push(withCategory(created));
+      store.sites.push(withCategory(effective));
       bumpSiteCount(siteFormCat.value, 1);
     }
     // 二级分类不存在时自动登记到目录,方便下次直接选
@@ -1031,7 +1431,7 @@ async function saveSite() {
         .catch(() => {});
     }
     siteModalOpen.value = false;
-    showToast('已保存');
+    showToast(useGlobal ? '已保存(使用全站统一排序)' : '已保存(当前网站独立排序)');
   } catch (e) {
     showToast(e.message);
   }
@@ -1157,13 +1557,60 @@ async function removeCat(cat) {
 /* ===== 广告管理 ===== */
 const adminAds = ref([]);
 const adsLoaded = ref(false);
-// 广告按页面分组:主页(banner/inline/sidebar/footer)与详情页(detail/detailL/detailR)
+// 广告按页面分组:主页 / 详情页(detail/detailL/detailR) / 分类页(categoryL/categoryR)
 const adGroup = ref('home');
 const DETAIL_POS = new Set(['detail', 'detailL', 'detailR']);
+const CATEGORY_POS = new Set(['categoryL', 'categoryR']);
 const isDetailPos = (pos) => DETAIL_POS.has(pos);
-const filteredAds = computed(() => adminAds.value.filter((a) => isDetailPos(a.position) === (adGroup.value === 'detail')));
-const homeAdCount = computed(() => adminAds.value.filter((a) => !isDetailPos(a.position)).length);
+const isCategoryPos = (pos) => CATEGORY_POS.has(pos);
+const groupOfPos = (pos) => (isDetailPos(pos) ? 'detail' : isCategoryPos(pos) ? 'category' : 'home');
+const filteredAds = computed(() => adminAds.value.filter((a) => groupOfPos(a.position) === adGroup.value));
+const homeAdCount = computed(() => adminAds.value.filter((a) => groupOfPos(a.position) === 'home').length);
 const detailAdCount = computed(() => adminAds.value.filter((a) => isDetailPos(a.position)).length);
+const categoryAdCount = computed(() => adminAds.value.filter((a) => isCategoryPos(a.position)).length);
+
+// 广告视图:列表 / 页面位置图(可视化预览,点击广告位里的广告直接编辑)
+const adView = ref('list');
+// 页面位置图:每个广告位的展示配置。pos=广告位,type=仅某类型,noType=排除某类型
+const adMapSlots = {
+  home: [
+    { key: 'banner', label: '⭐ 顶部横幅', hint: '搜索框下方通栏', pos: 'banner' },
+    { key: 'sidebar', label: '📐 右侧栏', hint: '宽屏侧栏竖幅', pos: 'sidebar' },
+    { key: 'inline', label: '📋 网站分类区块之间', hint: '文字/图片广告', pos: 'inline', noType: ['card'] },
+    { key: 'card', label: '🎴 网站模拟卡片', hint: '混入网站卡片网格', pos: 'inline', type: 'card', scope: 'home' },
+    { key: 'appinline', label: '📱 APP/影视/文章模拟卡片', hint: '混入对应分类卡片网格', pos: 'appinline', presetType: 'appcard', scope: 'home' },
+    { key: 'footer', label: '📄 页脚上方', hint: '首页底部', pos: 'footer' },
+  ],
+  detail: [
+    { key: 'detailL', label: '⬅️ 详情页左侧', hint: '宽屏 sticky 竖幅', pos: 'detailL' },
+    { key: 'detail', label: '📄 详情页通栏', hint: '同分类推荐上方', pos: 'detail' },
+    { key: 'detailR', label: '➡️ 详情页右侧', hint: '宽屏 sticky 竖幅', pos: 'detailR' },
+  ],
+  category: [
+    { key: 'categoryL', label: '⬅️ 分类页左侧', hint: '宽屏 sticky 竖幅', pos: 'categoryL' },
+    // 分类页中间卡片网格:包含「仅分类页」和「共用」归属的卡片广告
+    { key: 'cardgrid', label: '🎴 分类卡片网格', hint: '分类页卡片 + 共用卡片混入此处', pos: ['inline', 'appinline'], types: ['card', 'appcard'], scope: 'category', presetType: 'card' },
+    { key: 'categoryR', label: '➡️ 分类页右侧', hint: '宽屏 sticky 竖幅', pos: 'categoryR' },
+  ],
+};
+const mapSlots = computed(() => adMapSlots[adGroup.value] || []);
+function slotAds(s) {
+  if (!s) return [];
+  return adminAds.value.filter((a) => {
+    const posOk = Array.isArray(s.pos) ? s.pos.includes(a.position) : (s.pos ? a.position === s.pos : true);
+    const typeOk = s.types ? s.types.includes(a.type) : (!s.type || a.type === s.type);
+    const scopeOk = s.scope ? cardAdOnPage(a, s.scope) : true;
+    return posOk && typeOk && !(s.noType || []).includes(a.type) && scopeOk;
+  });
+}
+function addToSlot(s) {
+  const pos = Array.isArray(s.pos) ? (s.pos[0] || 'banner') : s.pos;
+  openAddAd(pos);
+  const t = s.presetType || s.type || (s.types ? s.types[0] : '');
+  if (t) adForm.type = t;
+  normalizeInlineCat();
+  syncPreview();
+}
 async function loadAds() {
   try {
     adminAds.value = await api.ads(true);
@@ -1184,6 +1631,7 @@ watch(tab, (t) => {
     syncSubcats();
     syncAppSubcats();
     syncMediaSubcats();
+    syncArticleSubcats();
   }
 });
 
@@ -1200,11 +1648,11 @@ async function refreshStoreAds() {
   } catch { /* 静默 */ }
 }
 
-const POS_LABEL = { banner: '首页横幅', inline: '分类之间', sidebar: '侧栏', footer: '页脚上方', detail: '详情页', detailL: '详情页左侧', detailR: '详情页右侧', appinline: 'APP 区块之间' };
-const TYPE_LABEL = { image: '图片', text: '文字卡片', html: '代码', card: '模拟卡片', appcard: 'APP 模拟卡片' };
+const POS_LABEL = { banner: '首页横幅', inline: '分类之间', sidebar: '侧栏', footer: '页脚上方', detail: '详情页', detailL: '详情页左侧', detailR: '详情页右侧', appinline: 'APP 区块之间', categoryL: '分类页左侧', categoryR: '分类页右侧' };
+const TYPE_LABEL = { image: '图片', text: '文字卡片', html: '代码', card: '网站模拟卡片', appcard: '分类模拟卡片(APP/影视/文章)' };
 // inline 广告在列表里显示它挂在哪个分类之后;模拟卡片则显示混入哪个分类网格
 function posLabel(a) {
-  if (a.type === 'appcard') return `APP 模拟卡片 · ${a.appCategory || 'APP 推荐'}`;
+  if (a.type === 'appcard') return `分类模拟卡片 · ${a.appCategory || '默认分类'}`;
   if (a.position !== 'inline') return POS_LABEL[a.position];
   const c = store.categories.find((x) => x._id === (a.afterCategory || ''));
   const name = c ? c.name : '首个分类';
@@ -1214,6 +1662,7 @@ function posLabel(a) {
 const AD_PAGE_OPTIONS = [
   { value: 'home', label: '🏠 首页' },
   { value: 'detail', label: '📄 详情页' },
+  { value: 'category', label: '🗂️ 分类页' },
 ];
 const HOME_POS_OPTIONS = [
   { value: 'banner', label: '⭐ 顶部横幅(搜索框下方)' },
@@ -1227,23 +1676,61 @@ const DETAIL_POS_OPTIONS = [
   { value: 'detailL', label: '⬅️ 左侧(宽屏显示)' },
   { value: 'detailR', label: '➡️ 右侧(宽屏显示)' },
 ];
+const CATEGORY_POS_OPTIONS = [
+  { value: 'categoryL', label: '⬅️ 左侧(宽屏显示)' },
+  { value: 'categoryR', label: '➡️ 右侧(宽屏显示)' },
+];
+// 分类模拟卡片的目标分类:APP / 影视 / 文章 三类一级分类合并(分类页与首页共用同一套 appcard 数据)
+const adCardCatOptions = computed(() => {
+  const out = [];
+  store.appCategories.forEach((c) => out.push({ value: c.name, label: `📱 APP · ${c.name}` }));
+  store.mediaCategories.forEach((c) => out.push({ value: c.name, label: `🎬 影视 · ${c.name}` }));
+  store.articleCategories.forEach((c) => out.push({ value: c.name, label: `📰 文章 · ${c.name}` }));
+  return [...new Map(out.map((o) => [o.value, o])).values()];
+});
+// 当前目标分类所属模块,决定后台预览用哪种卡片外观
+const adCardPreviewKind = computed(() => {
+  // 显式卡片样式优先;否则按目标分类推断(影视/文章/APP)
+  if (['site', 'app', 'media', 'article'].includes(adForm.cardStyle)) return adForm.cardStyle;
+  const n = adForm.appCategory;
+  if (store.mediaCategories.some((c) => c.name === n)) return 'media';
+  if (store.articleCategories.some((c) => c.name === n)) return 'article';
+  return 'app';
+});
 // 页面切换:保留仍在当前页的广告位,否则落到该页第一个位置
 const adPage = computed({
-  get: () => (isDetailPos(adForm.position) ? 'detail' : 'home'),
+  get: () => groupOfPos(adForm.position),
   set: (v) => {
-    const list = v === 'detail' ? DETAIL_POS_OPTIONS : HOME_POS_OPTIONS;
+    const list = v === 'detail' ? DETAIL_POS_OPTIONS : v === 'category' ? CATEGORY_POS_OPTIONS : HOME_POS_OPTIONS;
     if (!list.some((o) => o.value === adForm.position)) adForm.position = list[0].value;
   },
 });
-const adPosOptions = computed(() => (adPage.value === 'detail' ? DETAIL_POS_OPTIONS : HOME_POS_OPTIONS));
+const adPosOptions = computed(() =>
+  adPage.value === 'detail' ? DETAIL_POS_OPTIONS : adPage.value === 'category' ? CATEGORY_POS_OPTIONS : HOME_POS_OPTIONS
+);
 const typeOptions = [
-  { value: 'image', label: '图片 Banner' },
-  { value: 'text', label: '文字/链接卡片' },
-  { value: 'card', label: '模拟卡片(混入网站网格)' },
-  { value: 'appcard', label: 'APP 模拟卡片(混入 APP 网格)' },
-  { value: 'html', label: '自定义 HTML/JS' },
+  { value: 'image', label: '🖼️ 图片 Banner' },
+  { value: 'text', label: '📝 文字/链接卡片' },
+  { value: 'card', label: '🃏 模拟卡片(混入网站网格)' },
+  { value: 'appcard', label: '🎴 分类模拟卡片(混入 APP/影视/文章网格)' },
+  { value: 'html', label: '🧩 自定义 HTML/JS' },
 ];
-
+// 内容类型只允许该广告位真正能渲染的类型:
+// appinline 除了混进 APP/影视/文章网格的 appcard,也支持在卡片区块前放一个独立广告位(image/text/html);
+// inline 额外支持 card 混入网站网格;其余独立广告位只渲染 image/text/html(AdZone 过滤掉 card/appcard)。
+const AD_TYPES_BY_POSITION = {
+  appinline: ['image', 'text', 'appcard', 'html'],
+  inline: ['image', 'text', 'card', 'html'],
+};
+const DEFAULT_TYPES = ['image', 'text', 'html'];
+// APP 区块前的独立广告默认按 APP/影视/文章卡片尺寸显示,避免图片横幅铺满整列
+const CARD_AD_W = 232;
+const CARD_AD_H = 210;
+function allowedTypesFor(pos) { return AD_TYPES_BY_POSITION[pos] || DEFAULT_TYPES; }
+const adTypeOptions = computed(() => {
+  const allowed = allowedTypesFor(adForm.position);
+  return typeOptions.filter((o) => allowed.includes(o.value));
+});
 // 拖拽过程中被卸载(切 tab / 关闭面板)时清理监听,避免指针状态残留
 onBeforeUnmount(() => {
   resetDrag();
@@ -1253,9 +1740,51 @@ onBeforeUnmount(() => {
 
 const adModalOpen = ref(false);
 const adForm = reactive({
-  _id: '', name: '', type: 'image', position: 'banner', afterCategory: '', appCategory: '',
-  title: '', description: '', imageUrl: '', linkUrl: '', html: '', enabled: true, closable: false, heat: 0, imageOnly: false,
+  _id: '', name: '', type: 'image', position: 'banner', afterCategory: '', appCategory: '', scope: 'home',
+  title: '', icon: '📢', description: '', imageUrl: '', linkUrl: '', html: '', enabled: true, closable: false, heat: 0, rating: 0, width: 0, height: 0, cardStyle: 'auto', imageOnly: false,
+  startAt: '', endAt: '', // datetime-local 字符串(本地时间),保存时转 ISO
 });
+// 新建广告:名称前缀由「显示页面 + 显示位置 + 内容类型」自动生成。
+// 若用户改过名称(不再以旧前缀开头)则保留自定义内容,只替换前缀部分。
+const AD_PREFIX_PAGE = { home: '首页', detail: '详情页', category: '分类页' };
+const AD_PREFIX_POS = {
+  banner: '顶部横幅', inline: '分类之间', sidebar: '侧栏', footer: '页脚', appinline: '模拟卡片',
+  detail: '通栏', detailL: '左竖幅', detailR: '右竖幅', categoryL: '左竖幅', categoryR: '右竖幅',
+};
+const AD_PREFIX_TYPE = { image: '图片', text: '文字', html: '代码', card: '网站卡片', appcard: '模拟卡片' };
+const adNamePrefix = computed(() =>
+  `${AD_PREFIX_PAGE[adPage.value] || '首页'}-${AD_PREFIX_POS[adForm.position] || '横幅'}-${AD_PREFIX_TYPE[adForm.type] || '图片'}-`
+);
+let lastAutoPrefix = '';
+function refreshAutoName() {
+  if (adForm._id) return; // 编辑已有广告时不改名
+  const next = adNamePrefix.value;
+  const name = adForm.name || '';
+  if (!name || (lastAutoPrefix && name.startsWith(lastAutoPrefix))) {
+    adForm.name = next + (lastAutoPrefix ? name.slice(lastAutoPrefix.length) : '');
+  }
+  lastAutoPrefix = next;
+}
+watch([adPage, () => adForm.position, () => adForm.type], refreshAutoName);
+// Date/ISO -> datetime-local 值(本地时区,YYYY-MM-DDTHH:mm)
+function toLocalInput(v) {
+  if (!v) return '';
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+// 投放时间段状态:未开始 / 投放中 / 已过期 / 长期有效
+function adTimeStatus(a) {
+  if (!a.startAt && !a.endAt) return '';
+  const now = Date.now();
+  if (a.startAt && new Date(a.startAt).getTime() > now) return '未开始';
+  if (a.endAt && new Date(a.endAt).getTime() <= now) return '已过期';
+  return '投放中';
+}
+function adTimeClass(a) {
+  return { '未开始': 'pending', '投放中': 'live', '已过期': 'expired' }[adTimeStatus(a)] || '';
+}
 // inline / appinline 广告:未指定分类时默认插到第一个分类之后
 function normalizeInlineCat() {
   if (adForm.position === 'inline' && adForm.type !== 'appcard' && !adForm.afterCategory) {
@@ -1265,11 +1794,35 @@ function normalizeInlineCat() {
     adForm.appCategory = store.appCategories[0]?.name || 'APP 推荐';
   }
 }
-watch(() => adForm.position, () => normalizeInlineCat());
-// 模拟卡片必须挂到某个分类网格中,切换类型时自动落到对应区块
-watch(() => adForm.type, (t) => {
-  if (t === 'card' && adForm.position !== 'inline') adForm.position = 'inline';
+let adFormLoading = false;
+// 类型变了:优先保留类型,把位置挪到支持它的广告位
+function normalizeAdPositionForType() {
+  const t = adForm.type;
   if (t === 'appcard' && adForm.position !== 'appinline') adForm.position = 'appinline';
+  else if (t === 'card' && adForm.position !== 'inline') adForm.position = 'inline';
+}
+// 位置变了:当前类型若不被支持,自动切到该位置第一个可用类型
+function normalizeAdTypeForPosition() {
+  const allowed = allowedTypesFor(adForm.position);
+  if (!allowed.includes(adForm.type)) adForm.type = allowed[0];
+}
+// 独立广告位尺寸留空时自动填卡片尺寸,避免成品被拉成整列大图
+function fillCardSizeIfNeeded() {
+  if (!DEFAULT_TYPES.includes(adForm.type)) return;
+  if (!adForm.width) adForm.width = CARD_AD_W;
+  if (!adForm.height) adForm.height = CARD_AD_H;
+}
+watch(() => adForm.position, () => {
+  if (adFormLoading) return;
+  normalizeAdTypeForPosition();
+  if (adForm.position === 'appinline') fillCardSizeIfNeeded();
+  normalizeInlineCat();
+});
+watch(() => adForm.type, () => {
+  if (adFormLoading) return;
+  normalizeAdPositionForType();
+  if (adForm.position === 'appinline') fillCardSizeIfNeeded();
+  normalizeInlineCat();
 });
 // 图片 URL 实时预览
 const adImgOk = ref(null);
@@ -1287,7 +1840,7 @@ function syncPreview() {
   previewAd.value = { ...adForm, _id: 'preview-' + ++previewSeq.value, clicks: 0, enabled: true };
 }
 watch(
-  () => [adForm.type, adForm.position, adForm.title, adForm.description, adForm.imageUrl, adForm.linkUrl, adForm.html, adForm.closable, adForm.heat, adForm.afterCategory, adForm.appCategory, adForm.imageOnly].join('\u0000'),
+  () => [adForm.type, adForm.position, adForm.title, adForm.icon, adForm.description, adForm.imageUrl, adForm.linkUrl, adForm.html, adForm.closable, adForm.heat, adForm.rating, adForm.width, adForm.height, adForm.cardStyle, adForm.afterCategory, adForm.appCategory, adForm.imageOnly].join('\u0000'),
   () => {
     clearTimeout(previewTimer);
     previewTimer = setTimeout(syncPreview, 350);
@@ -1302,10 +1855,50 @@ const previewEmpty = computed(() => {
   return !adForm.html.trim();
 });
 
-/* 预览按首页真实宽度渲染,再整体缩放适配面板列宽:屏幕越宽越接近真实大小 */
+/* 预览按「页面骨架」渲染:首页/详情页/分类页各有固定布局宽度,整体缩放适配面板列宽。
+   骨架宽度取首页内容区真实宽度 1024px,让广告槽位比例贴近真实页面。 */
 const stageWrap = ref(null);
 const previewScale = ref(1);
-const previewRealW = computed(() => (adForm.position === 'sidebar' ? 190 : adForm.type === 'card' || adForm.type === 'appcard' ? 260 : 1024)); // 首页各槽位真实宽度
+const SKELETON_W = 1024;
+const previewRealW = computed(() => SKELETON_W);
+// 当前广告在骨架里高亮的槽位(广告类型 -> 卡片网格;其他 -> 位置名)
+const previewSlot = computed(() => (
+  adForm.type === 'card' || (adForm.type === 'appcard' && adForm.cardStyle === 'site') ? 'cardgrid'
+    : adForm.type === 'appcard' ? 'appgrid'
+      : adForm.position
+));
+// 骨架槽位:广告所在槽位高亮并渲染真实广告,其余槽位显示占位提示。
+// 用函数式组件避免在模板里重复十几处 v-if。
+const PvSlot = {
+  props: { name: { type: String, required: true }, label: { type: String, default: '' }, hint: { type: String, default: '' } },
+  setup(props) {
+    return () => {
+      const active = previewSlot.value === props.name;
+      const isCardGrid = props.name === 'cardgrid' || props.name === 'appgrid';
+      let content;
+      if (!active) {
+        content = h('span', { class: 'pv-slot-idle' }, props.label || props.hint);
+      } else if (previewEmpty.value || !previewAd.value) {
+        content = h('span', { class: 'pv-slot-ph' }, `${props.label} · 填写内容后显示`);
+      } else {
+        const adNode = h(AdPreviewItem, {
+          ad: previewAd.value,
+          position: adForm.position,
+          cardKind: adCardPreviewKind.value,
+        });
+        // 卡片广告按首页/分类页真实网格渲染:占一格,两侧放占位卡,避免被拉成整行大图
+        content = isCardGrid
+          ? h('div', { class: 'pv-grid-preview' }, [
+              h('i', { class: 'pv-grid-ph' }),
+              adNode,
+              h('i', { class: 'pv-grid-ph' }),
+            ])
+          : adNode;
+      }
+      return h('div', { class: ['pv-slot', { on: active, grid: isCardGrid }] }, [content]);
+    };
+  },
+};
 function fitPreview() {
   const el = stageWrap.value;
   if (!el) return;
@@ -1327,26 +1920,50 @@ watch(adModalOpen, async (open) => {
 watch(() => adForm.position, () => nextTick(fitPreview));
 onBeforeUnmount(() => stageRO?.disconnect());
 
-function openAddAd() {
+function openAddAd(presetPos) {
+  lastAutoPrefix = '';
+  const defaultPos = adGroup.value === 'detail' ? 'detail' : adGroup.value === 'category' ? 'categoryL' : 'banner';
+  adFormLoading = true;
   Object.assign(adForm, {
-    _id: '', name: '', type: 'image', position: adGroup.value === 'detail' ? 'detail' : 'banner',
-    afterCategory: '', appCategory: '',
-    title: '', description: '', imageUrl: '', linkUrl: '', html: '', enabled: true, closable: false, heat: 0, imageOnly: false,
+    _id: '', name: '', type: 'image',
+    position: presetPos || defaultPos,
+    afterCategory: '', appCategory: '', scope: 'home',
+    title: '', icon: '📢', description: '', imageUrl: '', linkUrl: '', html: '', enabled: true, closable: false, heat: 0, rating: 0,
+    width: CARD_AD_W,
+    height: CARD_AD_H,
+    cardStyle: 'auto', imageOnly: false,
+    startAt: '', endAt: '',
   });
+  normalizeAdPositionForType();
+  normalizeAdTypeForPosition();
   normalizeInlineCat();
+  adFormLoading = false;
+  refreshAutoName();
   syncPreview();
   adModalOpen.value = true;
 }
 function openEditAd(ad) {
+  lastAutoPrefix = '';
+  adFormLoading = true;
   Object.assign(adForm, {
     _id: ad._id, name: ad.name, type: ad.type, position: ad.position,
     afterCategory: ad.afterCategory || '',
     appCategory: ad.appCategory || '',
-    title: ad.title || '', description: ad.description || '',
+    scope: ad.scope || 'home',
+    title: ad.title || '', icon: ad.icon || '📢', description: ad.description || '',
     imageUrl: ad.imageUrl || '', linkUrl: ad.linkUrl || '', html: ad.html || '',
-    enabled: ad.enabled !== false, closable: ad.closable === true, heat: ad.heat || 0, imageOnly: ad.imageOnly === true,
+    enabled: ad.enabled !== false, closable: ad.closable === true, heat: ad.heat || 0, rating: ad.rating || 0,
+    width: ad.width || 0, height: ad.height || 0,
+    cardStyle: ad.cardStyle || 'auto', imageOnly: ad.imageOnly === true,
+    startAt: toLocalInput(ad.startAt), endAt: toLocalInput(ad.endAt),
   });
+  // 旧数据可能存在「appinline + 模拟卡片」这类不匹配组合:保留内容类型,挪到支持的广告位
+  normalizeAdPositionForType();
+  normalizeAdTypeForPosition();
+  // 旧数据:APP 区块前的独立广告没设尺寸,补成卡片尺寸
+  if (adForm.position === 'appinline') fillCardSizeIfNeeded();
   normalizeInlineCat();
+  adFormLoading = false;
   syncPreview();
   adModalOpen.value = true;
 }
@@ -1357,25 +1974,32 @@ function adValidate() {
   if (adForm.type === 'text' && !adForm.title.trim()) return '文字卡片需要填写标题';
   if (adForm.type === 'card' && adForm.imageOnly && !adForm.imageUrl.trim()) return '纯图片卡片需要填写图片 URL';
   if (adForm.type === 'card' && !adForm.imageOnly && !adForm.title.trim()) return '模拟卡片需要填写卡片名称';
-  if (adForm.type === 'appcard' && !adForm.title.trim()) return 'APP 模拟卡片需要填写卡片名称';
+  if (adForm.type === 'appcard' && !adForm.title.trim()) return '分类模拟卡片需要填写卡片名称';
   if (adForm.type === 'html' && !adForm.html.trim()) return '请填写广告代码';
+  if (adForm.startAt && adForm.endAt && new Date(adForm.endAt) <= new Date(adForm.startAt)) return '下线时间必须晚于上线时间';
   return '';
 }
 
 async function saveAd() {
   const err = adValidate();
   if (err) return showToast(err);
+  // datetime-local(本地时间)转 ISO 再提交,避免时区偏移
+  const payload = {
+    ...adForm,
+    startAt: adForm.startAt ? new Date(adForm.startAt).toISOString() : '',
+    endAt: adForm.endAt ? new Date(adForm.endAt).toISOString() : '',
+  };
   try {
     if (adForm._id) {
-      const updated = await api.updateAd(adForm._id, adForm);
+      const updated = await api.updateAd(adForm._id, payload);
       const i = adminAds.value.findIndex((a) => a._id === updated._id);
       if (i !== -1) adminAds.value[i] = updated;
     } else {
-      const created = await api.createAd(adForm);
+      const created = await api.createAd(payload);
       adminAds.value.push(created);
     }
     adModalOpen.value = false;
-    adGroup.value = isDetailPos(adForm.position) ? 'detail' : 'home';
+    adGroup.value = groupOfPos(adForm.position);
     showToast('已保存');
     await refreshStoreAds();
   } catch (e) {
@@ -1405,6 +2029,26 @@ async function removeAd(ad) {
   try {
     await api.deleteAd(ad._id);
     adminAds.value = adminAds.value.filter((a) => a._id !== ad._id);
+    showToast('已删除');
+    await refreshStoreAds();
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+// 编辑弹窗底部的删除按钮:同样走二次确认,确认后关闭弹窗
+async function removeAdFromModal() {
+  if (!adForm._id) return;
+  if (!(await confirmRef.value.confirm({
+    title: '删除广告',
+    message: `确定删除广告「${adForm.name}」?该操作不可恢复。`,
+    confirmText: '删除',
+    danger: true,
+  }))) return;
+  try {
+    await api.deleteAd(adForm._id);
+    adminAds.value = adminAds.value.filter((a) => a._id !== adForm._id);
+    adModalOpen.value = false;
     showToast('已删除');
     await refreshStoreAds();
   } catch (e) {
@@ -1503,8 +2147,14 @@ const appModalOpen = ref(false);
 const appUploading = ref(false);
 const appForm = reactive({
   _id: '', name: '', category: '', subcategory: '', icon: '', description: '', details: '', platform: 'android',
-  downloadUrl: '', version: '', size: '', tags: '', screenshots: [], orientation: 'portrait', enabled: true,
+  downloadUrl: '', netdiskLinks: [emptyAppNetdisk()], version: '', size: '', tags: '', screenshots: [], orientation: 'portrait', enabled: true,
+  useGlobalSections: true,
+  sectionOrder: normalizeSections([], APP_SECTIONS),
+  customSectionOrder: normalizeSections([], APP_SECTIONS),
+  hiddenSections: [],
+  customHiddenSections: [],
 });
+const appOrderedSections = computed(() => normalizeSections(appForm.sectionOrder, APP_SECTIONS));
 // 当前 APP 分类下可选的二级分类(目录 + 已用合并)
 const appSubOptionsOfCat = computed(() => appSubNamesOf(appForm.category));
 // 表单下拉选项:一级分类 / 二级分类 / 截图方向
@@ -1585,6 +2235,7 @@ const appPreview = computed(() => ({
   tags: tagsToArray(appForm.tags),
   screenshots: appForm.screenshots.filter(Boolean),
   orientation: appForm.orientation,
+  netdiskLinks: normalizeAppNetdisks(appForm.netdiskLinks),
 }));
 const appPreviewPlatform = computed(() => PLATFORM_LABEL[appForm.platform] || 'Android');
 const appPreviewDetails = computed(() =>
@@ -1674,61 +2325,140 @@ async function refreshStoreApps() {
   } catch { /* 静默 */ }
 }
 
-function openAddApp() {
+async function openAddApp() {
+  await loadGlobalAppSections();
   Object.assign(appForm, {
     _id: '', name: '',
     category: appFilterCat.value || store.appCategories[0]?.name || 'APP 推荐',
     subcategory: appFilterSub.value || '',
     icon: '', description: '', details: '', platform: 'android',
-    downloadUrl: '', version: '', size: '', tags: '', screenshots: [], orientation: 'portrait', enabled: true,
+    downloadUrl: '', netdiskLinks: [emptyAppNetdisk()], version: '', size: '', tags: '', screenshots: [], orientation: 'portrait', enabled: true,
+    useGlobalSections: true,
+    sectionOrder: [...globalAppSections.value],
+    customSectionOrder: normalizeSections([], APP_SECTIONS),
+    hiddenSections: [...globalAppHidden.value],
+    customHiddenSections: [],
   });
+  globalAppDirty.value = false;
   appModalOpen.value = true;
 }
-function openEditApp(a) {
+async function openEditApp(a) {
+  await loadGlobalAppSections();
+  const useGlobal = a.useGlobalSections !== false;
+  const custom = normalizeSections(a.customSectionOrder || a.sectionOrder, APP_SECTIONS);
+  const customHidden = normalizeHiddenSections(a.customHiddenSections || a.hiddenSections, APP_SECTIONS);
   Object.assign(appForm, {
     _id: a._id,
     name: a.name,
     category: a.category || '',
+    subcategory: a.subcategory || '',
     icon: a.icon || '',
     description: a.description || '',
     details: a.details || '',
     platform: a.platform || 'android',
     downloadUrl: a.downloadUrl || '',
+    netdiskLinks: normalizeAppNetdisks(a.netdiskLinks),
     version: a.version || '',
     size: a.size || '',
     tags: (a.tags || []).join(', '),
     screenshots: [...(a.screenshots || [])],
     orientation: a.orientation === 'landscape' ? 'landscape' : 'portrait',
     enabled: a.enabled !== false,
+    useGlobalSections: useGlobal,
+    sectionOrder: useGlobal ? [...globalAppSections.value] : custom,
+    customSectionOrder: custom,
+    hiddenSections: useGlobal ? [...globalAppHidden.value] : customHidden,
+    customHiddenSections: customHidden,
   });
+  globalAppDirty.value = false;
   appModalOpen.value = true;
+}
+function onAppSectionModeChange() {
+  if (appForm.useGlobalSections) {
+    appForm.customSectionOrder = normalizeSections(appForm.sectionOrder, APP_SECTIONS);
+    appForm.customHiddenSections = normalizeHiddenSections(appForm.hiddenSections, APP_SECTIONS);
+    appForm.sectionOrder = [...globalAppSections.value];
+    appForm.hiddenSections = [...globalAppHidden.value];
+  } else {
+    appForm.sectionOrder = normalizeSections(appForm.customSectionOrder, APP_SECTIONS);
+    appForm.hiddenSections = normalizeHiddenSections(appForm.customHiddenSections, APP_SECTIONS);
+  }
 }
 
 async function saveApp() {
   if (!appForm.name.trim()) return showToast('请填写 APP 名称');
   try {
+    const useGlobal = appForm.useGlobalSections !== false;
+    const customOrder = normalizeSections(
+      useGlobal ? appForm.customSectionOrder : appForm.sectionOrder,
+      APP_SECTIONS
+    );
+    const customHidden = normalizeHiddenSections(
+      useGlobal ? appForm.customHiddenSections : appForm.hiddenSections,
+      APP_SECTIONS
+    );
     const payload = {
       name: appForm.name,
       category: appForm.category,
       subcategory: appForm.subcategory,
       icon: appForm.icon,
       description: appForm.description,
+      details: appForm.details,
       platform: appForm.platform,
       downloadUrl: appForm.downloadUrl,
+      netdiskLinks: normalizeAppNetdisks(appForm.netdiskLinks),
       version: appForm.version,
       size: appForm.size,
       tags: tagsToArray(appForm.tags),
       screenshots: [...appForm.screenshots],
       orientation: appForm.orientation,
       enabled: appForm.enabled,
+      useGlobalSections: useGlobal,
+      sectionOrder: customOrder,
+      hiddenSections: customHidden,
+    };
+    const saved = appForm._id
+      ? await api.updateApp(appForm._id, payload)
+      : await api.createApp(payload);
+
+    if (globalAppDirty.value) {
+      const sections = normalizeSections(globalAppSections.value, APP_SECTIONS);
+      const hidden = normalizeHiddenSections(globalAppHidden.value, APP_SECTIONS);
+      await api.saveLayout({ key: APP_SECTION_LAYOUT_KEY, sections, hiddenSections: hidden });
+      globalAppSections.value = sections;
+      globalAppHidden.value = hidden;
+      globalAppDirty.value = false;
+      store.apps.forEach((a) => {
+        if (a.useGlobalSections !== false) {
+          a.sectionOrder = [...sections];
+          a.hiddenSections = [...hidden];
+        }
+      });
+      adminApps.value.forEach((a) => {
+        if (a.useGlobalSections !== false) {
+          a.sectionOrder = [...sections];
+          a.hiddenSections = [...hidden];
+        }
+      });
+    }
+
+    const effective = {
+      ...saved,
+      useGlobalSections: saved.useGlobalSections !== false,
+      customSectionOrder: normalizeSections(saved.sectionOrder, APP_SECTIONS),
+      customHiddenSections: normalizeHiddenSections(saved.hiddenSections, APP_SECTIONS),
+      hiddenSections: saved.useGlobalSections !== false
+        ? [...globalAppHidden.value]
+        : normalizeHiddenSections(saved.hiddenSections, APP_SECTIONS),
+      sectionOrder: saved.useGlobalSections !== false
+        ? [...globalAppSections.value]
+        : normalizeSections(saved.sectionOrder, APP_SECTIONS),
     };
     if (appForm._id) {
-      const updated = await api.updateApp(appForm._id, payload);
-      const i = adminApps.value.findIndex((a) => a._id === updated._id);
-      if (i !== -1) adminApps.value[i] = updated;
+      const i = adminApps.value.findIndex((a) => a._id === effective._id);
+      if (i !== -1) adminApps.value[i] = effective;
     } else {
-      const created = await api.createApp(payload);
-      adminApps.value.push(created);
+      adminApps.value.push(effective);
     }
     // 自定义的 APP 分类 / 二级分类自动登记到目录,方便分类页管理与下次选择
     const catName = String(appForm.category || '').trim();
@@ -1756,7 +2486,7 @@ async function saveApp() {
       }
     }
     appModalOpen.value = false;
-    showToast('已保存');
+    showToast(useGlobal ? '已保存(使用全站统一排序)' : '已保存(当前 APP 独立排序)');
     await refreshStoreApps();
   } catch (e) {
     showToast(e.message);
@@ -1830,6 +2560,14 @@ function moveShot(i, step) {
   const arr = appForm.screenshots;
   if (j < 0 || j >= arr.length) return;
   [arr[i], arr[j]] = [arr[j], arr[i]];
+}
+function addAppNetdisk() {
+  if (appForm.netdiskLinks.length >= 8) return showToast('最多添加 8 个网盘');
+  appForm.netdiskLinks.push(emptyAppNetdisk());
+}
+function removeAppNetdisk(i) {
+  appForm.netdiskLinks.splice(i, 1);
+  if (!appForm.netdiskLinks.length) appForm.netdiskLinks.push(emptyAppNetdisk());
 }
 
 /* ===== APP 分类管理(与网站分类独立) ===== */
@@ -2258,6 +2996,172 @@ async function removeMediaSub(sub, cat) {
     showToast('已删除');
   } catch (e) {
     showToast(e.status === 404 ? '影视二级分类接口未生效,请重启 Node 服务后再试' : e.message);
+  }
+}
+
+/* ===== 文章分类管理(与网站 / APP / 影视分类独立) ===== */
+const articleCatModalOpen = ref(false);
+const articleCatIconUploading = ref(false);
+const articleCatForm = reactive({ _id: '', name: '', emoji: '📰', description: '', icon: '' });
+function articleCountOf(name) {
+  return store.articles.filter((a) => a.category === name).length;
+}
+function openAddArticleCat() {
+  Object.assign(articleCatForm, { _id: '', name: '', emoji: '📰', description: '', icon: '' });
+  articleCatModalOpen.value = true;
+}
+function openEditArticleCat(c) {
+  Object.assign(articleCatForm, {
+    _id: c._id, name: c.name, emoji: c.emoji || '📰', description: c.description || '', icon: c.icon || '',
+  });
+  articleCatModalOpen.value = true;
+}
+async function onPickArticleCatIcon(e) {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  if (!/^image\//i.test(file.type)) return showToast('请选择图片文件');
+  if (file.size > 4 * 1024 * 1024) return showToast('图片不能超过 4MB');
+  articleCatIconUploading.value = true;
+  try {
+    const r = await api.uploadScreenshot(await fileToDataUrl(file));
+    articleCatForm.icon = r.url;
+    showToast('图标已上传');
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    articleCatIconUploading.value = false;
+  }
+}
+async function saveArticleCat() {
+  const name = articleCatForm.name.trim();
+  if (!name) return showToast('请填写文章分类名称');
+  const payload = {
+    name, emoji: articleCatForm.emoji.trim() || '📰',
+    description: articleCatForm.description.trim(), icon: articleCatForm.icon.trim(),
+  };
+  try {
+    if (articleCatForm._id) {
+      const old = store.articleCategories.find((x) => x._id === articleCatForm._id);
+      const updated = await api.updateArticleCategory(articleCatForm._id, payload);
+      const i = store.articleCategories.findIndex((x) => x._id === updated._id);
+      if (i !== -1) store.articleCategories[i] = updated;
+      if (old && old.name !== updated.name) {
+        store.articles.forEach((a) => { if (a.category === old.name) a.category = updated.name; });
+      }
+    } else {
+      const created = await api.createArticleCategory(payload);
+      store.articleCategories.push(created);
+    }
+    articleCatModalOpen.value = false;
+    showToast('已保存');
+  } catch (e) {
+    showToast(e.status === 404 ? '文章分类接口未生效,请重启 Node 服务后再试' : e.message);
+  }
+}
+async function removeArticleCat(c) {
+  if (!c._id) return showToast('该分类还没登记到目录,先点「登记/改名」保存一次即可管理');
+  if (!(await confirmRef.value.confirm({
+    title: '删除文章分类',
+    message: `删除「${c.name}」后,该分类下的 ${articleCountOf(c.name)} 篇文章会变为未分类(文章本身保留)。确定吗?`,
+    confirmText: '删除', danger: true,
+  }))) return;
+  try {
+    await api.deleteArticleCategory(c._id);
+    store.articleCategories = store.articleCategories.filter((x) => x._id !== c._id);
+    store.articles.forEach((a) => { if (a.category === c.name) a.category = ''; });
+    showToast('已删除');
+  } catch (e) {
+    showToast(e.status === 404 ? '文章分类接口未生效,请重启 Node 服务后再试' : e.message);
+  }
+}
+
+/* ===== 文章二级分类管理 ===== */
+const articleSubModalOpen = ref(false);
+const articleSubForm = reactive({ _id: '', name: '', categoryId: '', categoryName: '' });
+function articleCatOfName(name) {
+  return store.articleCategories.find((c) => c.name === name);
+}
+function articleSubPills(cat) {
+  const list = cat._id
+    ? store.articleSubcats.filter((s) => String(s.category?._id || s.category) === String(cat._id)).map((s) => ({ ...s }))
+    : [];
+  const names = new Set(list.map((s) => s.name));
+  store.articles.filter((a) => a.category === cat.name).forEach((a) => {
+    const n = String(a.subcategory || '').trim();
+    if (!n || names.has(n)) return;
+    names.add(n);
+    list.push({ _id: '', name: n, virtual: true });
+  });
+  return list;
+}
+let articleSubSynced = false;
+async function syncArticleSubcats() {
+  if (!store.isAdmin || articleSubSynced || !store.articleCategories.length) return;
+  articleSubSynced = true;
+  for (const cat of store.articleCategories) {
+    const existing = new Set(
+      store.articleSubcats.filter((s) => String(s.category?._id || s.category) === String(cat._id)).map((s) => s.name)
+    );
+    const used = [...new Set(store.articles.filter((a) => a.category === cat.name).map((a) => a.subcategory).filter(Boolean))];
+    for (const name of used) {
+      if (existing.has(name)) continue;
+      try {
+        store.articleSubcats.push(await api.createArticleSubcategory({ name, category: cat._id }));
+      } catch { /* 已存在或接口未就绪 */ }
+    }
+  }
+}
+function openAddArticleSub(cat) {
+  if (!cat._id) return showToast('请先登记该文章分类(点「登记/改名」)后再添加二级分类');
+  Object.assign(articleSubForm, { _id: '', name: '', categoryId: String(cat._id), categoryName: cat.name });
+  articleSubModalOpen.value = true;
+}
+function openEditArticleSub(sub, cat) {
+  if (!sub._id) return showToast('该二级分类还没登记到目录,请重启 Node 服务后会自动登记');
+  Object.assign(articleSubForm, { _id: sub._id, name: sub.name, categoryId: String(sub.category), categoryName: cat.name });
+  articleSubModalOpen.value = true;
+}
+async function saveArticleSub() {
+  const name = articleSubForm.name.trim();
+  if (!name) return showToast('请填写二级分类名称');
+  try {
+    if (articleSubForm._id) {
+      const old = store.articleSubcats.find((x) => x._id === articleSubForm._id);
+      const updated = await api.updateArticleSubcategory(articleSubForm._id, { name });
+      const i = store.articleSubcats.findIndex((x) => x._id === updated._id);
+      if (i !== -1) store.articleSubcats[i] = updated;
+      if (old && old.name !== updated.name) {
+        const patch = { subcategory: updated.name };
+        store.articles.forEach((a) => {
+          if (a.category === articleSubForm.categoryName && a.subcategory === old.name) Object.assign(a, patch);
+        });
+      }
+    } else {
+      const created = await api.createArticleSubcategory({ name, category: articleSubForm.categoryId });
+      store.articleSubcats.push(created);
+    }
+    articleSubModalOpen.value = false;
+    showToast('已保存');
+  } catch (e) {
+    showToast(e.status === 404 ? '文章二级分类接口未生效,请重启 Node 服务后再试' : e.message);
+  }
+}
+async function removeArticleSub(sub, cat) {
+  if (!(await confirmRef.value.confirm({
+    title: '删除文章二级分类',
+    message: `删除「${sub.name}」后,该分类下文章的二级分类会被清空(文章本身保留)。确定吗?`,
+    confirmText: '删除', danger: true,
+  }))) return;
+  try {
+    await api.deleteArticleSubcategory(sub._id);
+    store.articleSubcats = store.articleSubcats.filter((x) => x._id !== sub._id);
+    store.articles.forEach((a) => {
+      if (a.category === cat.name && a.subcategory === sub.name) a.subcategory = '';
+    });
+    showToast('已删除');
+  } catch (e) {
+    showToast(e.status === 404 ? '文章二级分类接口未生效,请重启 Node 服务后再试' : e.message);
   }
 }
 
@@ -2811,6 +3715,10 @@ async function onClearOpLogs() {
 /* ===== 数据可视化面板 ===== */
 // 所有统计都基于 store 现有数据实时计算,无需额外请求
 const heatOf = (s) => (s.views || 0) + (s.clicks || 0) * 2 + (s.likes || 0) * 5;
+// 四类内容统一汇总:网站 / APP / 影视 / 文章
+const dashAllContent = computed(() => [
+  ...store.sites, ...store.apps, ...store.medias, ...store.articles,
+]);
 
 const dashTotal = computed(() => ({
   sites: store.sites.length,
@@ -2818,19 +3726,25 @@ const dashTotal = computed(() => ({
   subcats: store.subcats.length,
   apps: store.apps.length,
   appCategories: store.appCategories.length,
+  medias: store.medias.length,
+  mediaCategories: store.mediaCategories.length,
+  articles: store.articles.length,
+  articleCategories: store.articleCategories.length,
   ads: store.ads.length,
 }));
-const dashViews = computed(() => store.sites.reduce((n, s) => n + (s.views || 0), 0));
-const dashClicks = computed(() => store.sites.reduce((n, s) => n + (s.clicks || 0), 0));
-const dashLikes = computed(() => store.sites.reduce((n, s) => n + (s.likes || 0), 0));
-const dashHeat = computed(() => store.sites.reduce((n, s) => n + heatOf(s), 0));
+const dashViews = computed(() => dashAllContent.value.reduce((n, s) => n + (s.views || 0), 0));
+const dashClicks = computed(() => dashAllContent.value.reduce((n, s) => n + (s.clicks || 0), 0));
+const dashLikes = computed(() => dashAllContent.value.reduce((n, s) => n + (s.likes || 0), 0));
+const dashHeat = computed(() => dashAllContent.value.reduce((n, s) => n + heatOf(s), 0));
 
 // 顶部核心指标卡
 const dashKpis = computed(() => [
   { icon: '🌐', label: '网站总数', value: dashTotal.value.sites, bg: 'rgba(99,102,241,.14)', fg: '#6366f1', tip: '' },
   { icon: '📱', label: 'APP 总数', value: dashTotal.value.apps, bg: 'rgba(34,197,94,.14)', fg: '#22c55e', tip: '' },
-  { icon: '👁️', label: '总浏览量', value: fmtK(dashViews.value), bg: 'rgba(245,158,11,.14)', fg: '#f59e0b', tip: '所有网站详情页浏览量合计' },
-  { icon: '🔥', label: '综合热度', value: fmtK(dashHeat.value), bg: 'rgba(236,72,153,.14)', fg: '#ec4899', tip: '浏览×1 + 跳转×2 + 点赞×5' },
+  { icon: '🎬', label: '影视总数', value: dashTotal.value.medias, bg: 'rgba(239,68,68,.14)', fg: '#ef4444', tip: '' },
+  { icon: '📰', label: '文章总数', value: dashTotal.value.articles, bg: 'rgba(20,184,166,.14)', fg: '#14b8a6', tip: '' },
+  { icon: '👁️', label: '总浏览量', value: fmtK(dashViews.value), bg: 'rgba(245,158,11,.14)', fg: '#f59e0b', tip: '网站/APP/影视/文章详情页浏览量合计' },
+  { icon: '🔥', label: '综合热度', value: fmtK(dashHeat.value), bg: 'rgba(236,72,153,.14)', fg: '#ec4899', tip: '浏览×1 + 跳转×2 + 点赞×5(全模块)' },
 ]);
 
 // 分类下网站数量(条形图)
@@ -2842,6 +3756,19 @@ const dashCatSites = computed(() =>
     .slice(0, 8)
 );
 const dashCatMax = computed(() => Math.max(1, ...dashCatSites.value.map((c) => c.n)));
+
+// 通用:某类内容的分类分布(影视/文章),category 字段存的是分类名
+function categoryCounts(categories, items) {
+  return categories
+    .map((c) => ({ name: c.name, icon: c.emoji || c.icon || '📁', n: items.filter((it) => it.category === c.name).length }))
+    .filter((c) => c.n > 0)
+    .sort((a, b) => b.n - a.n)
+    .slice(0, 8);
+}
+const dashCatMedias = computed(() => categoryCounts(store.mediaCategories, store.medias));
+const dashCatArticles = computed(() => categoryCounts(store.articleCategories, store.articles));
+const dashCatMediaMax = computed(() => Math.max(1, ...dashCatMedias.value.map((c) => c.n)));
+const dashCatArticleMax = computed(() => Math.max(1, ...dashCatArticles.value.map((c) => c.n)));
 
 // 各平台 APP 数量(环形图)
 const dashAppPlatform = computed(() => {
@@ -2856,10 +3783,26 @@ const dashAppPlatform = computed(() => {
 });
 const dashAppPlatformTotal = computed(() => dashAppPlatform.value.reduce((n, p) => n + p.n, 0));
 
-// 热度 Top 站点(横向条形)
+// 热度 Top(全模块混合:网站/APP/影视/文章)
+const DASH_CONTENT_KIND = [
+  { key: 'site', icon: '🌐' },
+  { key: 'app', icon: '📱' },
+  { key: 'media', icon: '🎬' },
+  { key: 'article', icon: '📰' },
+];
 const dashTopSites = computed(() =>
-  store.sites
-    .map((s) => ({ name: s.name, heat: heatOf(s), views: s.views || 0, clicks: s.clicks || 0, likes: s.likes || 0 }))
+  [
+    ...store.sites.map((s) => ({ ...s, _kind: 'site' })),
+    ...store.apps.map((s) => ({ ...s, _kind: 'app' })),
+    ...store.medias.map((s) => ({ ...s, _kind: 'media' })),
+    ...store.articles.map((s) => ({ ...s, _kind: 'article' })),
+  ]
+    .map((s) => ({
+      name: s.name,
+      heat: heatOf(s),
+      kind: s._kind,
+      icon: DASH_CONTENT_KIND.find((k) => k.key === s._kind)?.icon || '📄',
+    }))
     .sort((a, b) => b.heat - a.heat)
     .slice(0, 8)
     .filter((s) => s.heat > 0)
@@ -2965,6 +3908,7 @@ const wapByDevice = computed(() => wapData.value?.byDevice || {});
 const wapByOs = computed(() => wapData.value?.byOs || {});
 const wapByBrowser = computed(() => wapData.value?.byBrowser || {});
 const wapByAction = computed(() => wapData.value?.byAction || {});
+const wapByKind = computed(() => wapData.value?.byKind || {});
 const wapTop = computed(() => wapData.value?.topTargets || []);
 const wapTrend = computed(() => wapData.value?.trend || []);
 
@@ -2987,6 +3931,26 @@ const wapDeviceShares = computed(() => wapShares(wapByDevice.value, 3));
 const wapOsShares = computed(() => wapShares(wapByOs.value, 5));
 const wapBrowserShares = computed(() => wapShares(wapByBrowser.value, 5));
 const wapActionShares = computed(() => wapShares(wapByAction.value, 3));
+const WAP_KIND_META = {
+  site: { label: '网站', icon: '🌐', color: '#6366f1' },
+  app: { label: 'APP', icon: '📱', color: '#22c55e' },
+  media: { label: '影视', icon: '🎬', color: '#ef4444' },
+  article: { label: '文章', icon: '📰', color: '#14b8a6' },
+  home: { label: '首页', icon: '🏠', color: '#ec4899' },
+};
+// 内容模块访问构成:始终列出全部模块(含 0 次),避免新模块因暂无数据而缺失
+const WAP_KIND_ORDER = Object.keys(WAP_KIND_META);
+const wapKindShares = computed(() =>
+  WAP_KIND_ORDER.map((kind) => {
+    const n = wapByKind.value[kind] || 0;
+    const meta = WAP_KIND_META[kind];
+    return {
+      kind, label: meta.label, icon: meta.icon, color: meta.color, n,
+      pct: Math.round((n / Math.max(wapTotal.value, 1)) * 100),
+    };
+  }).sort((a, b) => b.n - a.n || WAP_KIND_ORDER.indexOf(a.kind) - WAP_KIND_ORDER.indexOf(b.kind))
+);
+const wapKindCount = (kind) => wapByKind.value[kind] || 0;
 
 // 趋势图最大值
 const wapTrendMax = computed(() => Math.max(1, ...wapTrend.value.map((t) => t.n)));
@@ -3269,6 +4233,21 @@ async function doLogout() {
   props.page ? navigate('/') : emit('close');
 }
 
+// 刷新后 tab 从 localStorage 恢复(可能不是 sites),watch 不会因初始值触发,
+// 这里在挂载后按当前 tab 主动加载一次,避免列表空白
+onMounted(() => {
+  const v = tab.value;
+  if (v === 'comments') loadComments();
+  else if (v === 'log') loadOpLogs(true);
+  else if (v === 'dash') loadData(true);
+  else if (v === 'wap') loadWapStats();
+  else if (v === 'media') nextTick(() => mediaAdminRef.value?.load());
+  else if (v === 'articles') nextTick(() => articleAdminRef.value?.load());
+  else if (v === 'ads' && !adsLoaded.value) { adsLoaded.value = true; loadAds(); }
+  else if (v === 'apps' && !appsLoaded.value) { appsLoaded.value = true; loadApps(); }
+  else if (v === 'cats') { syncSubcats(); syncAppSubcats(); syncMediaSubcats(); syncArticleSubcats(); }
+});
+
 defineExpose({ openAddSite });
 </script>
 
@@ -3281,7 +4260,7 @@ defineExpose({ openAddSite });
       </div>
 
       <div class="tabs">
-        <button v-for="t in [['sites','网站'],['cats','分类'],['ads','广告'],['apps','APP'],['media','影视'],['comments','评论'],['import','导入'],['log','记录'],['dash','统计'],['wap','WAP'],['account','账号']]" :key="t[0]"
+        <button v-for="t in [['sites','网站'],['cats','分类'],['ads','广告'],['apps','APP'],['media','影视'],['articles','文章'],['comments','评论'],['import','导入'],['log','记录'],['dash','统计'],['wap','WAP'],['account','账号']]" :key="t[0]"
           class="tab" :class="{ active: tab === t[0] }" @click="tab = t[0]">{{ t[1] }}</button>
       </div>
 
@@ -3292,6 +4271,7 @@ defineExpose({ openAddSite });
           <span class="hint bar-hint" title="同一分类内可拖拽 ⋮⋮ 调整网站顺序,首页卡片同步更新">
             同一分类内可拖拽 ⋮⋮ 调整网站顺序,首页卡片同步更新
           </span>
+          <button class="btn" @click="openGlobalSectionModal">🧩 全站详情页排序</button>
           <button class="btn primary bar-add" @click="openAddSite(filterCatId)">＋ 添加网站</button>
         </div>
         <div class="pane-body">
@@ -3335,16 +4315,17 @@ defineExpose({ openAddSite });
       <!-- 分类:网站 / APP / 影视分类同页展示 -->
       <div v-if="tab === 'cats'" class="pane">
         <div class="pane-head bar-head">
-          <span class="hint bar-hint" title="网站、APP、影视分类混排在一起,拖拽 ⋮⋮ 决定首页各区块的先后顺序;每行下方可维护二级分类">
-            网站 + APP + 影视分类混排,拖拽 ⋮⋮ 决定首页区块顺序
+          <span class="hint bar-hint" title="网站、APP、影视、文章分类混排在一起,拖拽 ⋮⋮ 决定首页各区块的先后顺序;每行下方可维护二级分类">
+            网站 + APP + 影视 + 文章分类混排,拖拽 ⋮⋮ 决定首页区块顺序
           </span>
+          <button class="btn" @click="openAddArticleCat()">＋ 添加文章分类</button>
           <button class="btn" @click="openAddMediaCat()">＋ 添加影视分类</button>
           <button class="btn primary bar-add" @click="openAddCat()">＋ 添加分类</button>
         </div>
         <div class="pane-body">
           <div class="list">
             <template v-for="s in homeSections" :key="s.key">
-              <div class="item" :class="[s.type === 'cat' ? 'cat-item' : (s.type === 'mediacat' ? 'media-cat-item' : 'app-cat-item'), { dragging: draggingId === s.key }]"
+              <div class="item" :class="[s.type === 'cat' ? 'cat-item' : (s.type === 'mediacat' ? 'media-cat-item' : s.type === 'articlecat' ? 'article-cat-item' : 'app-cat-item'), { dragging: draggingId === s.key }]"
                 data-drag-kind="layout" :data-drag-id="s.key"
                 @pointerdown="onRowPointerDown($event, 'layout', { _id: s.key })"
               >
@@ -3356,7 +4337,7 @@ defineExpose({ openAddSite });
                   </template>
                   <template v-else>
                     <img v-if="s.meta.icon" :src="s.meta.icon" alt="" referrerpolicy="no-referrer" />
-                    <template v-else>{{ s.meta.emoji || (s.type === 'mediacat' ? '🎬' : '📱') }}</template>
+                    <template v-else>{{ s.meta.emoji || (s.type === 'mediacat' ? '🎬' : s.type === 'articlecat' ? '📰' : '📱') }}</template>
                   </template>
                 </span>
                 <div class="meta">
@@ -3366,20 +4347,23 @@ defineExpose({ openAddSite });
                     <template v-else-if="s.type === 'mediacat'">
                       {{ mediaCountOf(s.name) }} 部影视<template v-if="s.meta.description"> · {{ s.meta.description }}</template>
                     </template>
+                    <template v-else-if="s.type === 'articlecat'">
+                      {{ articleCountOf(s.name) }} 篇文章<template v-if="s.meta.description"> · {{ s.meta.description }}</template>
+                    </template>
                     <template v-else>
                       {{ appCountOf(s.name) }} 个 APP<template v-if="s.meta.description"> · {{ s.meta.description }}</template>
                     </template>
                   </span>
                 </div>
                 <span class="cnt-badge">
-                  {{ s.type === 'cat' ? `${s.cat.siteCount || 0} 个网站` : (s.type === 'mediacat' ? '影视分类' : 'APP 分类') }}
+                  {{ s.type === 'cat' ? `${s.cat.siteCount || 0} 个网站` : (s.type === 'mediacat' ? '影视分类' : s.type === 'articlecat' ? '文章分类' : 'APP 分类') }}
                 </span>
                 <div class="ops">
-                  <button class="btn small" @click="s.type === 'cat' ? openEditCat(s.cat) : (s.type === 'mediacat' ? openEditMediaCat(s.meta) : openEditAppCat(s.meta))">
+                  <button class="btn small" @click="s.type === 'cat' ? openEditCat(s.cat) : (s.type === 'mediacat' ? openEditMediaCat(s.meta) : s.type === 'articlecat' ? openEditArticleCat(s.meta) : openEditAppCat(s.meta))">
                     {{ s.type === 'cat' ? '编辑' : (s.meta._id ? '编辑' : '登记/改名') }}
                   </button>
                   <button v-if="s.type === 'cat' || s.meta._id" class="btn small danger"
-                    @click="s.type === 'cat' ? removeCat(s.cat) : (s.type === 'mediacat' ? removeMediaCat(s.meta) : removeAppCat(s.meta))">删除</button>
+                    @click="s.type === 'cat' ? removeCat(s.cat) : (s.type === 'mediacat' ? removeMediaCat(s.meta) : s.type === 'articlecat' ? removeArticleCat(s.meta) : removeAppCat(s.meta))">删除</button>
                 </div>
               </div>
 
@@ -3405,6 +4389,17 @@ defineExpose({ openAddSite });
                     {{ sub.name }}<i v-if="!sub.virtual" class="x" title="删除该二级分类" @click.stop="removeAppSub(sub, s.meta)">×</i>
                   </button>
                   <button class="sub-add" @click="openAddAppSub(s.meta)">＋ 添加二级分类</button>
+                </template>
+                <template v-else-if="s.type === 'articlecat'">
+                  <button
+                    v-for="sub in articleSubPills(s.meta)" :key="sub.name" class="sub-pill"
+                    :class="{ virtual: sub.virtual }"
+                    :title="sub.virtual ? '尚未登记到目录(重启服务后自动登记)' : `点击重命名「${sub.name}」`"
+                    @click="openEditArticleSub(sub, s.meta)"
+                  >
+                    {{ sub.name }}<i v-if="!sub.virtual" class="x" title="删除该二级分类" @click.stop="removeArticleSub(sub, s.meta)">×</i>
+                  </button>
+                  <button class="sub-add" @click="openAddArticleSub(s.meta)">＋ 添加二级分类</button>
                 </template>
                 <template v-else>
                   <button
@@ -3434,6 +4429,13 @@ defineExpose({ openAddSite });
             <button class="sub-tab" :class="{ active: adGroup === 'detail' }" @click="adGroup = 'detail'">
               详情页 <span class="cnt">{{ detailAdCount }}</span>
             </button>
+            <button class="sub-tab" :class="{ active: adGroup === 'category' }" @click="adGroup = 'category'">
+              分类页 <span class="cnt">{{ categoryAdCount }}</span>
+            </button>
+          </div>
+          <div class="ad-view-switch">
+            <button class="vbtn" :class="{ active: adView === 'list' }" @click="adView = 'list'" title="列表视图">☰ 列表</button>
+            <button class="vbtn" :class="{ active: adView === 'map' }" @click="adView = 'map'" title="页面位置图：点击广告位里的广告直接编辑">🗺 位置图</button>
           </div>
           <span class="hint ad-head-hint" title="拖拽 ⋮⋮ 调整顺序;「分类之间」的广告显示在所选分类区块之后">
             拖拽 ⋮⋮ 调整顺序;「分类之间」的广告显示在所选分类区块之后
@@ -3441,7 +4443,129 @@ defineExpose({ openAddSite });
           <button class="btn primary ad-head-add" @click="openAddAd()">＋ 添加广告</button>
         </div>
         <div class="pane-body">
-          <div class="list">
+          <!-- 页面位置图:按真实页面结构画出广告位,点击广告直接编辑 -->
+          <div v-if="adView === 'map'" class="ad-map">
+            <div class="ad-map-tip">🗺 下面是「{{ adGroup === 'home' ? '首页' : adGroup === 'detail' ? '详情页' : '分类页' }}」的广告位分布，点击广告可直接修改，点「＋」在该位置新建。</div>
+            <!-- 首页 -->
+            <div v-if="adGroup === 'home'" class="mock-page">
+              <div class="mock-topbar">🔍 全站搜索框</div>
+              <div class="mock-cols">
+                <div class="mock-main">
+                  <div v-for="s in ['banner','inline','card','appinline','footer']" :key="s" class="mock-slot-wrap">
+                    <div class="mock-content-line" v-if="s === 'inline'">📁 网站分类区块 A</div>
+                    <div class="mock-content-line" v-if="s === 'appinline'">📱 APP · 🎬 影视 · 📰 文章 区块</div>
+                    <div class="mock-slot" :class="'slot-' + s">
+                      <div class="slot-head">
+                        <span>{{ mapSlots.find((x) => x.key === s)?.label }}</span>
+                        <button class="slot-add" @click="addToSlot(mapSlots.find((x) => x.key === s))" title="在此位置添加广告">＋</button>
+                      </div>
+                      <div class="slot-ads">
+                        <template v-if="slotAds(mapSlots.find((x) => x.key === s)).length">
+                          <button
+                            v-for="a in slotAds(mapSlots.find((x) => x.key === s))" :key="a._id"
+                            class="slot-ad" :class="{ off: !a.enabled }"
+                            :title="`点击编辑：${a.name}`" @click="openEditAd(a)"
+                          >{{ a.name }}</button>
+                        </template>
+                        <span v-else class="slot-empty">暂无广告</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="mock-side">
+                  <div class="mock-slot slot-sidebar">
+                    <div class="slot-head">
+                      <span>{{ mapSlots.find((x) => x.key === 'sidebar')?.label }}</span>
+                      <button class="slot-add" @click="addToSlot(mapSlots.find((x) => x.key === 'sidebar'))" title="在此位置添加广告">＋</button>
+                    </div>
+                    <div class="slot-ads">
+                      <template v-if="slotAds(mapSlots.find((x) => x.key === 'sidebar')).length">
+                        <button v-for="a in slotAds(mapSlots.find((x) => x.key === 'sidebar'))" :key="a._id"
+                          class="slot-ad" :class="{ off: !a.enabled }" :title="`点击编辑：${a.name}`" @click="openEditAd(a)">{{ a.name }}</button>
+                      </template>
+                      <span v-else class="slot-empty">暂无广告</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <!-- 详情页 -->
+            <div v-else-if="adGroup === 'detail'" class="mock-page mock-detail">
+              <div class="mock-detail-cols">
+                <div class="mock-rail">
+                  <div class="mock-slot slot-detailL">
+                    <div class="slot-head"><span>{{ mapSlots.find((x) => x.key === 'detailL')?.label }}</span>
+                      <button class="slot-add" @click="addToSlot(mapSlots.find((x) => x.key === 'detailL'))" title="在此位置添加广告">＋</button></div>
+                    <div class="slot-ads">
+                      <button v-for="a in slotAds(mapSlots.find((x) => x.key === 'detailL'))" :key="a._id" class="slot-ad" :class="{ off: !a.enabled }" :title="`点击编辑：${a.name}`" @click="openEditAd(a)">{{ a.name }}</button>
+                      <span v-if="!slotAds(mapSlots.find((x) => x.key === 'detailL')).length" class="slot-empty">暂无广告</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="mock-detail-main">
+                  <div class="mock-content-line">📄 详情正文 / 播放器 / 网盘卡片</div>
+                  <div class="mock-slot slot-detail">
+                    <div class="slot-head"><span>{{ mapSlots.find((x) => x.key === 'detail')?.label }}</span>
+                      <button class="slot-add" @click="addToSlot(mapSlots.find((x) => x.key === 'detail'))" title="在此位置添加广告">＋</button></div>
+                    <div class="slot-ads">
+                      <button v-for="a in slotAds(mapSlots.find((x) => x.key === 'detail'))" :key="a._id" class="slot-ad" :class="{ off: !a.enabled }" :title="`点击编辑：${a.name}`" @click="openEditAd(a)">{{ a.name }}</button>
+                      <span v-if="!slotAds(mapSlots.find((x) => x.key === 'detail')).length" class="slot-empty">暂无广告</span>
+                    </div>
+                  </div>
+                  <div class="mock-content-line">🔗 同分类推荐</div>
+                </div>
+                <div class="mock-rail">
+                  <div class="mock-slot slot-detailR">
+                    <div class="slot-head"><span>{{ mapSlots.find((x) => x.key === 'detailR')?.label }}</span>
+                      <button class="slot-add" @click="addToSlot(mapSlots.find((x) => x.key === 'detailR'))" title="在此位置添加广告">＋</button></div>
+                    <div class="slot-ads">
+                      <button v-for="a in slotAds(mapSlots.find((x) => x.key === 'detailR'))" :key="a._id" class="slot-ad" :class="{ off: !a.enabled }" :title="`点击编辑：${a.name}`" @click="openEditAd(a)">{{ a.name }}</button>
+                      <span v-if="!slotAds(mapSlots.find((x) => x.key === 'detailR')).length" class="slot-empty">暂无广告</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <!-- 分类页 -->
+            <div v-else class="mock-page mock-category">
+              <div class="mock-detail-cols">
+                <div class="mock-rail">
+                  <div class="mock-slot slot-categoryL">
+                    <div class="slot-head"><span>{{ mapSlots.find((x) => x.key === 'categoryL')?.label }}</span>
+                      <button class="slot-add" @click="addToSlot(mapSlots.find((x) => x.key === 'categoryL'))" title="在此位置添加广告">＋</button></div>
+                    <div class="slot-ads">
+                      <button v-for="a in slotAds(mapSlots.find((x) => x.key === 'categoryL'))" :key="a._id" class="slot-ad" :class="{ off: !a.enabled }" :title="`点击编辑：${a.name}`" @click="openEditAd(a)">{{ a.name }}</button>
+                      <span v-if="!slotAds(mapSlots.find((x) => x.key === 'categoryL')).length" class="slot-empty">暂无广告</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="mock-detail-main">
+                  <div class="mock-content-line">📁 分类信息 + 二级分类胶囊 + 搜索</div>
+                  <div class="mock-slot slot-cardgrid">
+                    <div class="slot-head"><span>{{ mapSlots.find((x) => x.key === 'cardgrid')?.label }}</span>
+                      <button class="slot-add" @click="addToSlot(mapSlots.find((x) => x.key === 'cardgrid'))" title="在此位置添加卡片广告">＋</button></div>
+                    <div class="slot-ads">
+                      <button v-for="a in slotAds(mapSlots.find((x) => x.key === 'cardgrid'))" :key="a._id" class="slot-ad" :class="{ off: !a.enabled }" :title="`点击编辑：${a.name}`" @click="openEditAd(a)">{{ a.name }}</button>
+                      <span v-if="!slotAds(mapSlots.find((x) => x.key === 'cardgrid')).length" class="slot-empty">暂无卡片广告（归属选「仅分类页」或「共用」）</span>
+                    </div>
+                  </div>
+                  <div class="mock-content-line hint-line">🗂️ 卡片按目标分类混入对应分类页网格</div>
+                </div>
+                <div class="mock-rail">
+                  <div class="mock-slot slot-categoryR">
+                    <div class="slot-head"><span>{{ mapSlots.find((x) => x.key === 'categoryR')?.label }}</span>
+                      <button class="slot-add" @click="addToSlot(mapSlots.find((x) => x.key === 'categoryR'))" title="在此位置添加广告">＋</button></div>
+                    <div class="slot-ads">
+                      <button v-for="a in slotAds(mapSlots.find((x) => x.key === 'categoryR'))" :key="a._id" class="slot-ad" :class="{ off: !a.enabled }" :title="`点击编辑：${a.name}`" @click="openEditAd(a)">{{ a.name }}</button>
+                      <span v-if="!slotAds(mapSlots.find((x) => x.key === 'categoryR')).length" class="slot-empty">暂无广告</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <!-- 列表视图 -->
+          <div v-else class="list">
             <div v-for="a in filteredAds" :key="a._id" class="item ad-row"
               data-drag-kind="ad" :data-drag-id="a._id"
               :class="{ dragging: draggingId === a._id }"
@@ -3450,7 +4574,15 @@ defineExpose({ openAddSite });
               <span class="drag-handle" title="拖拽排序">⋮⋮</span>
               <div class="meta">
                 <b>{{ a.name }}</b>
-                <span class="url">{{ posLabel(a) }} · {{ TYPE_LABEL[a.type] }} · {{ a.clicks || 0 }} 次点击</span>
+                <span class="url">
+                  {{ posLabel(a) }} · {{ TYPE_LABEL[a.type] }} · {{ a.clicks || 0 }} 次点击
+                  <template v-if="a.type === 'card' || a.type === 'appcard'">
+                    · <span class="scope-badge">{{ (a.scope || 'home') === 'shared' ? '🔗 共用' : (a.scope || 'home') === 'category' ? '分类页卡片' : '首页卡片' }}</span>
+                  </template>
+                  <template v-if="adTimeStatus(a)">
+                    · <span :class="'ad-time-' + adTimeClass(a)">{{ adTimeStatus(a) }}</span>
+                  </template>
+                </span>
               </div>
               <button class="btn small" :class="{ 'toggle-on': a.enabled, 'toggle-off': !a.enabled }" @click="toggleAd(a)">
                 {{ a.enabled ? '已上线' : '已停用' }}
@@ -3472,6 +4604,7 @@ defineExpose({ openAddSite });
           <span class="hint bar-hint" title="APP 分类可自定义(在表单里直接输入新分类名即可);支持上传多张运行截图">
             APP 分类可自定义;支持多张运行截图,详情页可横向滚动查看
           </span>
+          <button class="btn" @click="openGlobalAppModal">🧩 全站详情页排序</button>
           <button class="btn primary bar-add" @click="openAddApp()">＋ 添加 APP</button>
         </div>
         <div class="pane-body">
@@ -3518,6 +4651,11 @@ defineExpose({ openAddSite });
         <MediaAdmin ref="mediaAdminRef" />
       </div>
 
+      <!-- 文章 -->
+      <div v-if="tab === 'articles'" class="pane">
+        <ArticleAdmin ref="articleAdminRef" />
+      </div>
+
       <!-- 评论管理 -->
       <div v-if="tab === 'comments'" class="pane">
         <div class="pane-head bar-head">
@@ -3547,7 +4685,7 @@ defineExpose({ openAddSite });
             <div v-for="c in cmVisible" :key="c._id" class="cm-row" :class="{ 'cm-pending': c.status === 'pending', 'cm-hidden': c.status === 'hidden' }">
               <div class="cm-main">
                 <div class="cm-meta">
-                  <span class="cm-target">{{ c.targetType === 'site' ? '网站' : (c.targetType === 'media' ? '影视' : 'APP') }} · {{ c.targetName }}</span>
+                  <span class="cm-target">{{ c.targetType === 'site' ? '网站' : (c.targetType === 'media' ? '影视' : c.targetType === 'article' ? '文章' : 'APP') }} · {{ c.targetName }}</span>
                   <span class="cm-author">{{ c.author }}</span>
                   <span v-if="c.replyTo" class="cm-reply">回复 @{{ c.replyTo }}</span>
                   <span v-if="c.isAdmin" class="cm-admin">管理员</span>
@@ -3986,7 +5124,7 @@ defineExpose({ openAddSite });
       <!-- 账号 -->
       <div v-if="tab === 'dash'" class="pane dash-pane">
         <div class="pane-head bar-head">
-          <span class="hint bar-hint">实时统计全站数据:内容规模、热度、分类分布与平台构成,数据随管理操作实时更新</span>
+          <span class="hint bar-hint">实时统计全站数据:网站/APP/影视/文章的内容规模、热度排行、分类分布与平台构成,数据随管理操作实时更新</span>
           <button class="btn small" @click="loadData(true)">↻ 刷新</button>
         </div>
         <div class="pane-body dash-body">
@@ -3998,18 +5136,18 @@ defineExpose({ openAddSite });
                 <b>{{ k.value }}</b>
                 <span>{{ k.label }}</span>
               </div>
-              <i class="dash-kpi-tip" v-if="k.tip" :title="k.tip">{{ k.tip }}</i>
+              <i class="dash-kpi-tip" v-if="k.tip">{{ k.tip }}</i>
             </div>
           </div>
 
           <div class="dash-grid">
             <!-- 热度 Top 站点 -->
             <div class="dash-card">
-              <h4 class="dash-title">🔥 热度排行</h4>
-              <div v-if="!dashTopSites.length" class="dash-empty">暂无热度数据,站点被访问后这里会亮起来</div>
+              <h4 class="dash-title">🔥 热度排行<span class="dash-sub">· 全模块混合</span></h4>
+              <div v-if="!dashTopSites.length" class="dash-empty">暂无热度数据,内容被访问后这里会亮起来</div>
               <div v-else class="dash-hbars">
-                <div v-for="s in dashTopSites" :key="s.name" class="dash-hbar">
-                  <span class="dash-hbar-name" :title="s.name">{{ s.name }}</span>
+                <div v-for="s in dashTopSites" :key="s.kind + s.name" class="dash-hbar">
+                  <span class="dash-hbar-name" :title="s.name">{{ s.icon }} {{ s.name }}</span>
                   <span class="dash-hbar-track">
                     <i :style="{ width: (s.heat / dashTopMax * 100).toFixed(1) + '%' }"></i>
                   </span>
@@ -4027,6 +5165,36 @@ defineExpose({ openAddSite });
                   <span class="dash-hbar-name" :title="c.name">{{ c.icon }} {{ c.name }}</span>
                   <span class="dash-hbar-track">
                     <i :style="{ width: (c.n / dashCatMax * 100).toFixed(1) + '%' }"></i>
+                  </span>
+                  <span class="dash-hbar-val">{{ c.n }}</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 影视分类分布 -->
+            <div class="dash-card">
+              <h4 class="dash-title">🎬 影视分类分布</h4>
+              <div v-if="!dashCatMedias.length" class="dash-empty">还没有影视分类内容</div>
+              <div v-else class="dash-hbars">
+                <div v-for="c in dashCatMedias" :key="c.name" class="dash-hbar">
+                  <span class="dash-hbar-name" :title="c.name">{{ c.icon }} {{ c.name }}</span>
+                  <span class="dash-hbar-track">
+                    <i :style="{ width: (c.n / dashCatMediaMax * 100).toFixed(1) + '%' }"></i>
+                  </span>
+                  <span class="dash-hbar-val">{{ c.n }}</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 文章分类分布 -->
+            <div class="dash-card">
+              <h4 class="dash-title">📰 文章分类分布</h4>
+              <div v-if="!dashCatArticles.length" class="dash-empty">还没有文章分类内容</div>
+              <div v-else class="dash-hbars">
+                <div v-for="c in dashCatArticles" :key="c.name" class="dash-hbar">
+                  <span class="dash-hbar-name" :title="c.name">{{ c.icon }} {{ c.name }}</span>
+                  <span class="dash-hbar-track">
+                    <i :style="{ width: (c.n / dashCatArticleMax * 100).toFixed(1) + '%' }"></i>
                   </span>
                   <span class="dash-hbar-val">{{ c.n }}</span>
                 </div>
@@ -4112,11 +5280,15 @@ defineExpose({ openAddSite });
                 <div class="dash-metric"><span class="dash-metric-dot" style="background:#6366f1"></span><div><b>{{ dashTotal.sites }}</b><span>网站</span></div></div>
                 <div class="dash-metric"><span class="dash-metric-dot" style="background:#8b5cf6"></span><div><b>{{ dashTotal.categories }}</b><span>分类</span></div></div>
                 <div class="dash-metric"><span class="dash-metric-dot" style="background:#22c55e"></span><div><b>{{ dashTotal.apps }}</b><span>APP</span></div></div>
+                <div class="dash-metric"><span class="dash-metric-dot" style="background:#ef4444"></span><div><b>{{ dashTotal.medias }}</b><span>影视</span></div></div>
+                <div class="dash-metric"><span class="dash-metric-dot" style="background:#14b8a6"></span><div><b>{{ dashTotal.articles }}</b><span>文章</span></div></div>
                 <div class="dash-metric"><span class="dash-metric-dot" style="background:#f59e0b"></span><div><b>{{ dashTotal.ads }}</b><span>广告</span></div></div>
               </div>
               <div class="dash-tags">
                 <span>二级分类 {{ dashTotal.subcats }}</span>
                 <span>APP 分类 {{ dashTotal.appCategories }}</span>
+                <span>影视分类 {{ dashTotal.mediaCategories }}</span>
+                <span>文章分类 {{ dashTotal.articleCategories }}</span>
               </div>
             </div>
           </div>
@@ -4159,6 +5331,14 @@ defineExpose({ openAddSite });
               <div class="dash-kpi">
                 <span class="dash-kpi-ico" style="background:rgba(14,165,233,.14);color:#0ea5e9">📲</span>
                 <div class="dash-kpi-meta"><b>{{ wapMobile }}</b><span>移动端访问</span></div>
+              </div>
+              <div class="dash-kpi">
+                <span class="dash-kpi-ico" style="background:rgba(239,68,68,.14);color:#ef4444">🎬</span>
+                <div class="dash-kpi-meta"><b>{{ wapKindCount('media') }}</b><span>影视访问</span></div>
+              </div>
+              <div class="dash-kpi">
+                <span class="dash-kpi-ico" style="background:rgba(20,184,166,.14);color:#14b8a6">📰</span>
+                <div class="dash-kpi-meta"><b>{{ wapKindCount('article') }}</b><span>文章访问</span></div>
               </div>
             </div>
 
@@ -4323,7 +5503,7 @@ defineExpose({ openAddSite });
                       <div class="prov-modal-title">
                         <span class="prov-modal-dot lv5"></span>
                         <span class="prov-modal-name">{{ targetModal.name }}</span>
-                        <span class="prov-modal-kind-tag">{{ targetModal.kind === 'app' ? 'APP' : (targetModal.kind === 'media' ? '影视' : '网站') }}</span>
+                        <span class="prov-modal-kind-tag">{{ targetModal.kind === 'app' ? 'APP' : (targetModal.kind === 'media' ? '影视' : targetModal.kind === 'article' ? '文章' : '网站') }}</span>
                         <span class="prov-modal-count">{{ targetModal.n }} 次</span>
                       </div>
                       <button class="prov-modal-close" @click="closeTargetModal" aria-label="关闭">✕</button>
@@ -4508,6 +5688,19 @@ defineExpose({ openAddSite });
                 </div>
               </div>
 
+              <!-- 内容模块访问构成 -->
+              <div class="dash-card">
+                <h4 class="dash-title">🧩 内容模块访问构成</h4>
+                <div v-if="!wapTotal" class="dash-empty">暂无数据</div>
+                <div v-else class="dash-hbars">
+                  <div v-for="s in wapKindShares" :key="s.kind" class="dash-hbar">
+                    <span class="dash-hbar-name">{{ s.icon }} {{ s.label }}</span>
+                    <span class="dash-hbar-track"><i :style="{ width: s.pct + '%', background: s.color }"></i></span>
+                    <span class="dash-hbar-val">{{ s.n }}</span>
+                  </div>
+                </div>
+              </div>
+
               <!-- 访问 Top -->
               <div class="dash-card" style="grid-column: 1 / -1">
                 <h4 class="dash-title">🏆 访问 Top</h4>
@@ -4516,7 +5709,7 @@ defineExpose({ openAddSite });
                   <div v-for="(t, i) in wapTop" :key="t.id" class="wap-top-item" role="button" tabindex="0" @click="onTopClick(t)" @keydown.enter="onTopClick(t)">
                     <span class="wap-top-rank" :class="'r' + (i + 1)">{{ i + 1 }}</span>
                     <span class="wap-top-name" :title="`${t.name}（点击查看地区分布）`">{{ t.name }}</span>
-                    <span class="wap-top-kind">{{ t.kind === 'app' ? 'APP' : (t.kind === 'media' ? '影视' : '网站') }}</span>
+                    <span class="wap-top-kind">{{ t.kind === 'app' ? 'APP' : (t.kind === 'media' ? '影视' : t.kind === 'article' ? '文章' : '网站') }}</span>
                     <span class="wap-top-n">{{ t.n }}</span>
                   </div>
                 </div>
@@ -4629,46 +5822,163 @@ defineExpose({ openAddSite });
           <div class="pv-card-box">
             <SiteCard :site="sitePreview" />
           </div>
-          <div class="pv-cap">详情页</div>
-          <div class="pv-hero">
-            <span class="pv-thumb">
-              <img v-if="pvIconSrc" :src="pvIconSrc" alt="" referrerpolicy="no-referrer" @load="pvIconOk = true" @error="pvIconOk = false" />
-              <span v-if="!pvIconSrc || pvIconOk === false" class="pv-fb">{{ (sitePreview.name || '?').charAt(0).toUpperCase() }}</span>
-            </span>
-            <div class="pv-info">
-              <b>{{ sitePreview.name || '网站名称' }}</b>
-              <i>{{ sitePreview.description || '暂无简介' }}</i>
-              <div class="pv-meta">
-                <span v-if="pvCat" class="pv-chip accent">
-                  <img v-if="pvCat.image" :src="pvCat.image" alt="" class="pv-chip-ic" referrerpolicy="no-referrer" />
-                  <template v-else>{{ pvCat.icon }}</template>
-                  {{ pvCat.name }}
-                </span>
-                <span
-                  v-for="t in sitePreview.tags" :key="t" class="pv-chip"
-                  :style="{ color: tagColor(t), background: `color-mix(in srgb, ${tagColor(t)} 13%, transparent)` }"
-                >{{ t }}</span>
-                <span v-if="sitePreview.subcategory" class="pv-chip">{{ sitePreview.subcategory }}</span>
-                <span class="pv-chip">🔗 {{ pvHost }}</span>
+          <div class="pv-cap order-cap">详情页模块顺序 · 拖动卡片调整位置</div>
+          <label class="nv-check section-mode">
+            <input type="checkbox" v-model="siteForm.useGlobalSections" @change="onSiteSectionModeChange" />
+            使用全站统一排序（所有网站详情页）
+          </label>
+          <p class="section-mode-hint">
+            {{ siteForm.useGlobalSections
+              ? '当前使用全站统一顺序；在下方拖动或点 👁 隐藏模块，会改为该网站的独立设置并自动取消此勾选。'
+              : '当前使用独立顺序；拖动或点 👁 只影响这一个网站，其他网站仍使用全站统一设置。' }}
+          </p>
+          <div class="section-sort-list">
+            <div v-for="key in siteOrderedSections" :key="key" class="section-card"
+              :class="{ dragging: dragSectionType === 'site' && dragSectionKey === key, 'drag-over': dragSectionType === 'site' && dragSectionOver === key && dragSectionKey !== key, 'is-hidden': siteForm.hiddenSections.includes(key) }"
+              draggable="true"
+              @dragstart="onSectionDragStart($event, key, 'site')"
+              @dragover="onSectionDragOver($event, key, 'site')"
+              @drop="onSectionDrop($event, key, 'site')"
+              @dragend="onSectionDragEnd">
+              <div class="section-head">
+                <span class="sort-handle" title="拖动排序">⠿</span>
+                <b>{{ sectionIcon(key, 'site') }} {{ sectionLabel(key, 'site') }}</b>
+                <button class="sec-eye" :title="siteForm.hiddenSections.includes(key) ? '点击显示该模块' : '点击隐藏该模块'"
+                  @click.stop="toggleSectionHidden(key, 'site')">
+                  {{ siteForm.hiddenSections.includes(key) ? '🙈' : '👁' }}
+                </button>
+                <span class="section-index">{{ siteOrderedSections.indexOf(key) + 1 }}</span>
+              </div>
+              <div class="section-body">
+                <template v-if="key === 'hero'">
+                  <div class="pv-hero">
+                    <span class="pv-thumb">
+                      <img v-if="pvIconSrc" :src="pvIconSrc" alt="" referrerpolicy="no-referrer" @load="pvIconOk = true" @error="pvIconOk = false" />
+                      <span v-if="!pvIconSrc || pvIconOk === false" class="pv-fb">{{ (sitePreview.name || '?').charAt(0).toUpperCase() }}</span>
+                    </span>
+                    <div class="pv-info">
+                      <b>{{ sitePreview.name || '网站名称' }}</b>
+                      <i>{{ sitePreview.description || '暂无简介' }}</i>
+                      <div class="pv-meta">
+                        <span v-if="pvCat" class="pv-chip accent">
+                          <img v-if="pvCat.image" :src="pvCat.image" alt="" class="pv-chip-ic" referrerpolicy="no-referrer" />
+                          <template v-else>{{ pvCat.icon }}</template>
+                          {{ pvCat.name }}
+                        </span>
+                        <span
+                          v-for="t in sitePreview.tags" :key="t" class="pv-chip"
+                          :style="{ color: tagColor(t), background: `color-mix(in srgb, ${tagColor(t)} 13%, transparent)` }"
+                        >{{ t }}</span>
+                        <span v-if="sitePreview.subcategory" class="pv-chip">{{ sitePreview.subcategory }}</span>
+                        <span class="pv-chip">🔗 {{ pvHost }}</span>
+                      </div>
+                    </div>
+                  </div>
+                </template>
+                <template v-else-if="key === 'details'">
+                  <div v-if="sitePreviewDetails" class="pv-md md-doc" v-html="sitePreviewDetails"></div>
+                  <div v-else class="pv-noshot">填写「详情介绍」后,这里会实时渲染 Markdown</div>
+                </template>
+                <template v-else-if="key === 'shot'">
+                  <div v-if="sitePreview.needVerify && !sitePreview.screenshot" class="pv-shot pv-noshot" style="text-align: center; padding: 14px 10px;">
+                    🔒 该站点有访问验证<br />详情页显示「需自行查看」引导卡片
+                  </div>
+                  <div v-else-if="sitePreview.screenshot && pvShotOk" class="pv-shot">
+                    <img :src="sitePreview.screenshot" alt="网站截图" @error="pvShotOk = false" />
+                  </div>
+                  <div v-else-if="!sitePreview.screenshot && !pvShotOk" class="pv-noshot">截图服务暂不可用,已隐藏</div>
+                  <div v-else-if="!sitePreview.screenshot" class="pv-noshot">留空时详情页会自动生成站点截图</div>
+                </template>
+                <template v-else-if="key === 'stats'">
+                  <div class="pv-link-tags">
+                    <span class="pv-chip">🔥 热度</span><span class="pv-chip">👁 浏览</span>
+                    <span class="pv-chip">🚀 跳转</span><span class="pv-chip">❤️ 点赞</span>
+                  </div>
+                </template>
+                <template v-else-if="key === 'actions'">
+                  <div class="pv-link-tags">
+                    <span class="pv-chip">🚀 访问网站</span><span class="pv-chip">🤍 点赞</span><span class="pv-chip">📋 复制链接</span>
+                  </div>
+                </template>
+                <template v-else>
+                  <div class="pv-noshot">{{ sectionLabel(key, 'site') }}模块</div>
+                </template>
               </div>
             </div>
           </div>
-
-          <template v-if="sitePreviewDetails">
-            <div class="pv-cap">网站详情(Markdown)</div>
-            <div class="pv-md md-doc" v-html="sitePreviewDetails"></div>
-          </template>
-          <div v-else class="pv-noshot">填写「详情介绍」后,这里会实时渲染 Markdown</div>
-
-          <div v-if="sitePreview.needVerify && !sitePreview.screenshot" class="pv-shot pv-noshot" style="text-align: center; padding: 14px 10px;">
-            🔒 该站点有访问验证<br />详情页显示「需自行查看」引导卡片
-          </div>
-          <div v-else-if="sitePreview.screenshot && pvShotOk" class="pv-shot">
-            <img :src="sitePreview.screenshot" alt="网站截图" @error="pvShotOk = false" />
-          </div>
-          <div v-else-if="!sitePreview.screenshot && !pvShotOk" class="pv-noshot">截图服务暂不可用,已隐藏</div>
-          <div v-else-if="!sitePreview.screenshot" class="pv-noshot">留空时详情页会自动生成站点截图</div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 全站统一详情页排序 -->
+  <div v-if="globalSectionModalOpen" class="overlay">
+    <div class="modal global-section-modal">
+      <h3>全站详情页统一排序</h3>
+      <p class="hint">
+        拖动卡片决定所有网站详情页的模块顺序，点 👁 可隐藏/显示模块。需要单独设置的网站，可在「编辑网站」里关闭「使用全站统一排序」。
+      </p>
+      <div class="section-sort-list">
+        <div v-for="key in globalSiteSections" :key="key" class="section-card global-section-card"
+          :class="{ dragging: dragSectionType === 'site-global' && dragSectionKey === key, 'drag-over': dragSectionType === 'site-global' && dragSectionOver === key && dragSectionKey !== key, 'is-hidden': globalSiteHidden.includes(key) }"
+          draggable="true"
+          @dragstart="onSectionDragStart($event, key, 'site-global')"
+          @dragover="onSectionDragOver($event, key, 'site-global')"
+          @drop="onSectionDrop($event, key, 'site-global')"
+          @dragend="onSectionDragEnd">
+          <div class="section-head">
+            <span class="sort-handle" title="拖动排序">⠿</span>
+            <b>{{ sectionIcon(key, 'site') }} {{ sectionLabel(key, 'site') }}</b>
+            <button class="sec-eye" :title="globalSiteHidden.includes(key) ? '点击显示该模块' : '点击隐藏该模块'"
+              @click.stop="toggleGlobalSectionHidden(key, 'site')">
+              {{ globalSiteHidden.includes(key) ? '🙈' : '👁' }}
+            </button>
+            <span class="section-index">{{ globalSiteSections.indexOf(key) + 1 }}</span>
+          </div>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn btn-reset-default" @click="resetGlobalSiteSections">恢复默认设置</button>
+        <button class="btn" @click="globalSectionModalOpen = false">取消</button>
+        <button class="btn primary" :disabled="globalSectionSaving" @click="saveGlobalSiteSections">
+          {{ globalSectionSaving ? '保存中…' : '保存全站排序' }}
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 全站统一 APP 详情页排序 -->
+  <div v-if="globalAppModalOpen" class="overlay">
+    <div class="modal global-section-modal">
+      <h3>全站 APP 详情页统一排序</h3>
+      <p class="hint">
+        拖动卡片决定所有 APP 详情页的模块顺序，点 👁 可隐藏/显示模块。需要单独设置的 APP，可在「编辑 APP」里关闭「使用全站统一排序」。
+      </p>
+      <div class="section-sort-list">
+        <div v-for="key in globalAppSections" :key="key" class="section-card global-section-card"
+          :class="{ dragging: dragSectionType === 'app-global' && dragSectionKey === key, 'drag-over': dragSectionType === 'app-global' && dragSectionOver === key && dragSectionKey !== key, 'is-hidden': globalAppHidden.includes(key) }"
+          draggable="true"
+          @dragstart="onSectionDragStart($event, key, 'app-global')"
+          @dragover="onSectionDragOver($event, key, 'app-global')"
+          @drop="onSectionDrop($event, key, 'app-global')"
+          @dragend="onSectionDragEnd">
+          <div class="section-head">
+            <span class="sort-handle" title="拖动排序">⠿</span>
+            <b>{{ sectionIcon(key, 'app') }} {{ sectionLabel(key, 'app') }}</b>
+            <button class="sec-eye" :title="globalAppHidden.includes(key) ? '点击显示该模块' : '点击隐藏该模块'"
+              @click.stop="toggleGlobalSectionHidden(key, 'app')">
+              {{ globalAppHidden.includes(key) ? '🙈' : '👁' }}
+            </button>
+            <span class="section-index">{{ globalAppSections.indexOf(key) + 1 }}</span>
+          </div>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn btn-reset-default" @click="resetGlobalAppSections">恢复默认设置</button>
+        <button class="btn" @click="globalAppModalOpen = false">取消</button>
+        <button class="btn primary" :disabled="globalAppSaving" @click="saveGlobalAppSections">
+          {{ globalAppSaving ? '保存中…' : '保存全站 APP 排序' }}
+        </button>
       </div>
     </div>
   </div>
@@ -4736,7 +6046,7 @@ defineExpose({ openAddSite });
     <div class="modal ad-modal">
       <div class="ad-form">
         <h3>{{ adForm._id ? '编辑广告' : '添加广告' }}</h3>
-        <div class="field"><label>名称(仅备注,不对外显示)</label><input v-model="adForm.name" class="input" placeholder="如:首页横幅-推广A" /></div>
+        <div class="field"><label>名称(仅备注,不对外显示) <span class="hint-inline">前缀按下面的页面/位置/类型自动生成</span></label><input v-model="adForm.name" class="input" :placeholder="`如:${adNamePrefix}推广A`" /></div>
         <div class="row" style="margin-bottom: 0; align-items: flex-start">
           <div class="field" style="flex: 1; min-width: 0">
             <label>显示页面</label>
@@ -4752,10 +6062,17 @@ defineExpose({ openAddSite });
           <SelectMenu v-model="adForm.afterCategory" :options="catOptions" placeholder="选择分类" />
         </div>
         <div class="field" v-else-if="adForm.type === 'appcard'">
-          <label>插入到哪个 APP 分类的网格中</label>
-          <SelectMenu v-model="adForm.appCategory" :options="appCatSelectOptions" placeholder="选择 APP 分类" />
+          <label>插入到哪个分类的网格中(APP / 影视 / 文章)</label>
+          <SelectMenu v-model="adForm.appCategory" :options="adCardCatOptions" placeholder="选择分类" />
         </div>
-        <div class="field"><label>内容类型</label><SelectMenu v-model="adForm.type" :options="typeOptions" /></div>
+        <div class="field" v-if="adForm.type === 'card' || adForm.type === 'appcard'">
+          <label>卡片归属 <span class="hint-inline">(选「共用」该卡片在首页和分类页都显示)</span></label>
+          <SelectMenu v-model="adForm.scope" :options="[{ value: 'home', label: '🏠 仅首页卡片' }, { value: 'category', label: '🗂️ 仅分类页卡片' }, { value: 'shared', label: '🔗 共用(两个页面都显示)' }]" />
+        </div>
+        <div class="field">
+          <label>内容类型 <span class="hint-inline">(已按上方显示位置过滤)</span></label>
+          <SelectMenu v-model="adForm.type" :options="adTypeOptions" />
+        </div>
 
         <template v-if="adForm.type === 'image'">
           <div class="field">
@@ -4773,7 +6090,15 @@ defineExpose({ openAddSite });
         </template>
 
         <template v-else-if="adForm.type === 'text'">
-          <div class="field"><label>标题</label><input v-model="adForm.title" class="input" maxlength="40" placeholder="广告标题" /></div>
+          <div class="row" style="margin-bottom: 0; align-items: flex-start">
+            <div class="field" style="flex: 0 0 96px">
+              <label>图标</label>
+              <input v-model="adForm.icon" class="input" maxlength="8" placeholder="📢" />
+            </div>
+            <div class="field" style="flex: 1; min-width: 0">
+              <label>标题</label><input v-model="adForm.title" class="input" maxlength="40" placeholder="广告标题" />
+            </div>
+          </div>
           <div class="field"><label>描述(可选)</label><input v-model="adForm.description" class="input" maxlength="100" placeholder="一句话描述" /></div>
           <div class="field"><label>跳转链接(可选)</label><input v-model="adForm.linkUrl" class="input" placeholder="https://example.com" /></div>
         </template>
@@ -4802,12 +6127,63 @@ defineExpose({ openAddSite });
           <div class="field"><label>跳转链接(可选)</label><input v-model="adForm.linkUrl" class="input" placeholder="https://example.com" /></div>
         </template>
 
+        <!-- 分类模拟卡片(APP/影视/文章):每种卡片样式都有对应编辑项 -->
+        <template v-else-if="adForm.type === 'appcard'">
+          <div class="field">
+            <label>卡片样式</label>
+            <SelectMenu v-model="adForm.cardStyle" :options="[
+              { value: 'auto', label: '自动(按下面选择的分类判断)' },
+              { value: 'app', label: '📱 APP 卡片' },
+              { value: 'media', label: '🎬 影视卡片(可填评分)' },
+              { value: 'article', label: '📰 文章卡片' },
+            ]" />
+          </div>
+          <div class="field">
+            <label>封面图片 URL(可选,留空显示占位图)</label>
+            <div class="row icon-row">
+              <span class="icon-preview wide" :title="adForm.imageUrl || '未设置'">
+                <img v-if="adForm.imageUrl" :key="adForm.imageUrl" :src="adForm.imageUrl" alt=""
+                  @load="adImgOk = true" @error="adImgOk = false" />
+                <span v-if="!adForm.imageUrl || adImgOk === false" class="ph">{{ adForm.imageUrl ? '🚫' : '🖼️' }}</span>
+              </span>
+              <input v-model="adForm.imageUrl" class="input" placeholder="https://…/cover.png" />
+            </div>
+          </div>
+          <div class="field"><label>卡片名称</label><input v-model="adForm.title" class="input" maxlength="40" placeholder="如:追剧神器" /></div>
+          <div class="field"><label>描述(可选)</label><input v-model="adForm.description" class="input" maxlength="100" placeholder="一句话描述" /></div>
+          <div class="field" v-if="adCardPreviewKind === 'media'"><label>模拟评分(可选,显示为 ⭐ 数值)</label><input v-model.number="adForm.rating" type="number" min="0" max="10" step="0.1" class="input" placeholder="如:9.2" /></div>
+          <div class="field"><label>模拟热度(可选,显示为 🔥 数值)</label><input v-model.number="adForm.heat" type="number" min="0" class="input" placeholder="0" /></div>
+          <div class="field"><label>跳转链接(可选)</label><input v-model="adForm.linkUrl" class="input" placeholder="https://example.com" /></div>
+        </template>
+
         <template v-else>
           <div class="field">
             <label>广告代码(可粘贴 AdSense 等联盟代码,原样渲染并执行脚本)</label>
             <textarea v-model="adForm.html" class="input code" rows="6" placeholder="<div>…</div>"></textarea>
           </div>
         </template>
+
+        <!-- 独立广告位尺寸:不填则按广告位自适应;APP 区块前默认给卡片尺寸 -->
+        <template v-if="DEFAULT_TYPES.includes(adForm.type)">
+          <div class="field">
+            <label>显示尺寸(px) <span class="hint-inline">已自动填入卡片尺寸 {{ CARD_AD_W }}×{{ CARD_AD_H }},清空则为自适应</span></label>
+            <div class="row" style="margin-bottom: 0">
+              <input v-model.number="adForm.width" type="number" min="0" max="2000" class="input" placeholder="宽度,如 232" title="宽度" />
+              <input v-model.number="adForm.height" type="number" min="0" max="2000" class="input" placeholder="高度,如 210" title="高度" />
+            </div>
+          </div>
+        </template>
+
+        <div class="field">
+          <label>投放时间段(可选,留空表示不限制)</label>
+          <div class="row" style="margin-bottom: 0">
+            <input v-model="adForm.startAt" type="datetime-local" class="input" title="上线时间" />
+            <input v-model="adForm.endAt" type="datetime-local" class="input" title="下线时间" />
+          </div>
+          <p class="hint" style="margin: 6px 0 0">
+            左:开始时间　右:结束时间。到点自动上线/下线;均留空则长期有效(仍受上方「上线显示」开关控制)
+          </p>
+        </div>
 
         <label class="ad-enabled">
           <input type="checkbox" v-model="adForm.enabled" />
@@ -4819,6 +6195,7 @@ defineExpose({ openAddSite });
         </label>
 
         <div class="actions">
+          <button v-if="adForm._id" class="btn btn-reset-default ad-del-btn" @click="removeAdFromModal">🗑 删除广告</button>
           <button class="btn" @click="adModalOpen = false">取消</button>
           <button class="btn primary" :disabled="!adForm.name" @click="saveAd">保存</button>
         </div>
@@ -4828,27 +6205,61 @@ defineExpose({ openAddSite });
         <div class="ad-preview-head">
           实时预览
           <span class="ad-preview-pos">
-            {{ adPage === 'detail' ? '详情页' : '首页' }} · {{ POS_LABEL[adForm.position] }}
+            {{ adPage === 'detail' ? '详情页' : adPage === 'category' ? '分类页' : '首页' }} · {{ POS_LABEL[adForm.position] }}
           </span>
         </div>
-        <div class="ad-preview-stage" :class="adForm.position" ref="stageWrap">
-          <div
-            v-if="!previewEmpty && previewAd"
-            class="ad-preview-canvas"
-            :style="{ width: previewRealW + 'px', zoom: previewScale }"
-          >
-            <AdZone
-              v-if="adForm.type !== 'card' && adForm.type !== 'appcard'"
-              :override="[previewAd]" :position="adForm.position"
-            />
-            <div v-else-if="adForm.type === 'appcard'" class="ad-card-grid">
-              <AdAppCard :ad="previewAd" override />
+        <div class="ad-preview-stage" ref="stageWrap">
+          <div class="pv-canvas" :style="{ width: previewRealW + 'px', zoom: previewScale }">
+            <!-- 首页骨架 -->
+            <div v-if="adPage === 'home'" class="pv-page pv-home">
+              <div class="pv-topbar"><span class="pv-logo">N</span><span class="pv-search">🔍 搜索本站…</span><span class="pv-btn">本站</span></div>
+              <PvSlot name="banner" label="顶部横幅(搜索框下方)" />
+              <div class="pv-body">
+                <div class="pv-side"><div class="pv-navline">网站分类</div><div class="pv-navline">APP 推荐</div><div class="pv-navline">影视分享</div><div class="pv-navline">文章</div><PvSlot name="sidebar" label="侧栏竖幅" /></div>
+                <div class="pv-main">
+                  <div class="pv-blocklabel">📁 网站分类区块 A</div>
+                  <div class="pv-minicards"><i></i><i></i><i></i><i></i></div>
+                  <PvSlot name="inline" label="分类之间(文字/图片)" />
+                  <div class="pv-blocklabel">📁 网站分类区块 B</div>
+                  <div class="pv-minicards"><i></i><i></i><i></i><i></i></div>
+                  <PvSlot name="cardgrid" label="网站模拟卡片网格" />
+                  <div class="pv-blocklabel">📱 APP · 🎬 影视 · 📰 文章 区块</div>
+                  <PvSlot name="appinline" label="APP 区块之间" />
+                  <PvSlot name="appgrid" label="分类模拟卡片网格" />
+                </div>
+              </div>
+              <PvSlot name="footer" label="页脚上方" />
             </div>
-            <div v-else class="ad-card-grid">
-              <AdCard :ad="previewAd" override />
+            <!-- 详情页骨架 -->
+            <div v-else-if="adPage === 'detail'" class="pv-page pv-detail">
+              <div class="pv-topbar"><span class="pv-logo">N</span><span class="pv-search">🔍 搜索本站…</span><span class="pv-btn">本站</span></div>
+              <div class="pv-body pv-body3">
+                <div class="pv-side"><PvSlot name="detailL" label="左侧竖幅" /></div>
+                <div class="pv-main">
+                  <div class="pv-blocklabel">📄 标题 / 详情正文</div>
+                  <div class="pv-paraline"></div><div class="pv-paraline"></div><div class="pv-paraline short"></div>
+                  <PvSlot name="detail" label="通栏(同分类推荐上方)" />
+                  <div class="pv-blocklabel">🔗 同分类推荐</div>
+                  <div class="pv-minicards"><i></i><i></i><i></i></div>
+                </div>
+                <div class="pv-side"><PvSlot name="detailR" label="右侧竖幅" /></div>
+              </div>
+            </div>
+            <!-- 分类页骨架 -->
+            <div v-else class="pv-page pv-category">
+              <div class="pv-topbar"><span class="pv-logo">N</span><span class="pv-search">🔍 搜索本站…</span><span class="pv-btn">本站</span></div>
+              <div class="pv-body pv-body3">
+                <div class="pv-side"><PvSlot name="categoryL" label="左侧竖幅" /></div>
+                <div class="pv-main">
+                  <div class="pv-blocklabel">📁 分类信息 + 胶囊 + 搜索</div>
+                  <PvSlot name="cardgrid" label="网站模拟卡片网格" />
+                  <PvSlot name="appgrid" label="分类模拟卡片网格" />
+                  <div class="pv-minicards"><i></i><i></i><i></i><i></i></div>
+                </div>
+                <div class="pv-side"><PvSlot name="categoryR" label="右侧竖幅" /></div>
+              </div>
             </div>
           </div>
-          <div v-else class="ad-preview-empty">填写广告内容后,<br />这里会实时显示首页效果</div>
         </div>
       </div>
     </div>
@@ -5008,6 +6419,68 @@ defineExpose({ openAddSite });
     </div>
   </div>
 
+  <!-- 文章分类表单模态 -->
+  <div v-if="articleCatModalOpen" class="overlay">
+    <div class="modal">
+      <h3>{{ articleCatForm._id ? '编辑文章分类' : '添加文章分类' }}</h3>
+      <div class="row">
+        <div class="field" style="flex: 0 0 96px">
+          <label>图标</label>
+          <input v-model="articleCatForm.emoji" class="input" maxlength="8" placeholder="📰" />
+        </div>
+        <div class="field" style="flex: 1; min-width: 0">
+          <label>名称</label>
+          <input v-model="articleCatForm.name" class="input" maxlength="30" placeholder="文章分类名称"
+            @keydown.enter="saveArticleCat" />
+        </div>
+      </div>
+      <div class="field">
+        <label>描述(可选)</label>
+        <input v-model="articleCatForm.description" class="input" maxlength="100" placeholder="一句话说明" />
+      </div>
+      <div class="field">
+        <label>图标图片(可选,填了优先显示图片)</label>
+        <div class="row icon-row">
+          <span class="icon-preview" :title="articleCatForm.icon || '未设置'">
+            <img v-if="articleCatForm.icon" :key="articleCatForm.icon" :src="articleCatForm.icon" alt="" referrerpolicy="no-referrer" />
+            <span v-else class="ph">{{ articleCatForm.emoji || '📰' }}</span>
+          </span>
+          <input v-model="articleCatForm.icon" class="input" placeholder="https://…/icon.png" />
+          <label class="btn small" :class="{ disabled: articleCatIconUploading }" title="上传本地图片(≤4MB)">
+            {{ articleCatIconUploading ? '上传中…' : '上传' }}
+            <input type="file" accept="image/*" hidden :disabled="articleCatIconUploading" @change="onPickArticleCatIcon" />
+          </label>
+        </div>
+      </div>
+      <p class="hint">文章分类独立于网站 / APP / 影视分类;重命名会同步更新已有文章的分类。</p>
+      <div class="actions">
+        <button class="btn" @click="articleCatModalOpen = false">取消</button>
+        <button class="btn primary" :disabled="!articleCatForm.name.trim()" @click="saveArticleCat">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 文章二级分类表单模态 -->
+  <div v-if="articleSubModalOpen" class="overlay">
+    <div class="modal">
+      <h3>{{ articleSubForm._id ? '重命名文章二级分类' : '添加文章二级分类' }}</h3>
+      <div class="field">
+        <label>所属分类</label>
+        <input class="input" :value="articleSubForm.categoryName" readonly />
+      </div>
+      <div class="field">
+        <label>名称(同一级分类下唯一)</label>
+        <input v-model="articleSubForm.name" class="input" maxlength="30" placeholder="如:教程 / 资讯 / 评测"
+          @keydown.enter="saveArticleSub" />
+      </div>
+      <p class="hint">重命名会同步更新已有文章的二级分类。</p>
+      <div class="actions">
+        <button class="btn" @click="articleSubModalOpen = false">取消</button>
+        <button class="btn primary" :disabled="!articleSubForm.name.trim()" @click="saveArticleSub">保存</button>
+      </div>
+    </div>
+  </div>
+
   <!-- APP 表单模态(左侧表单 + 右侧实时预览;点遮罩不关闭,避免误触丢内容) -->
   <div v-if="appModalOpen" class="overlay">
     <div class="modal app-modal">
@@ -5075,6 +6548,20 @@ defineExpose({ openAddSite });
 
         <div class="field"><label>下载地址(可选)</label><input v-model="appForm.downloadUrl" class="input" placeholder="https://… 或应用商店链接" /></div>
 
+        <div class="field link-module">
+          <div class="label-row">
+            <label>网盘链接(可选)</label>
+            <button type="button" class="btn small" @click="addAppNetdisk">＋ 添加网盘</button>
+          </div>
+          <p class="hint">与下载地址独立展示；支持百度网盘 / 夸克 / 阿里云盘等，可带提取码</p>
+          <div v-for="(l, i) in appForm.netdiskLinks" :key="'nd' + i" class="row link-row">
+            <input v-model="l.label" class="input label-input" maxlength="30" placeholder="百度网盘 / 夸克网盘" />
+            <input v-model="l.url" class="input" placeholder="https://pan.baidu.com/s/…" />
+            <input v-model="l.code" class="input code-input" maxlength="20" placeholder="提取码" />
+            <button type="button" class="btn small danger" title="移除" @click="removeAppNetdisk(i)">✕</button>
+          </div>
+        </div>
+
         <div class="field">
           <label>标签(回车添加,最多 8 个)</label>
           <TagInput v-model="appForm.tags" placeholder="输入标签后回车,如: 工具" />
@@ -5123,42 +6610,90 @@ defineExpose({ openAddSite });
             <AppCard :app="appPreview" />
           </div>
 
-          <div class="pv-cap">详情页</div>
-          <div class="pv-hero">
-            <span class="pv-thumb">
-              <img v-if="appPreview.icon" :src="appPreview.icon" alt="" referrerpolicy="no-referrer" />
-              <span v-else class="pv-fb">{{ (appPreview.name || '?').charAt(0).toUpperCase() }}</span>
-            </span>
-            <div class="pv-info">
-              <b>{{ appPreview.name }}</b>
-              <i>{{ appPreview.description || '暂无简介' }}</i>
-              <div class="pv-meta">
-                <span class="pv-chip accent">{{ appPreviewPlatform }}</span>
-                <span v-if="appPreview.subcategory || appPreview.category" class="pv-chip">
-                  {{ appPreview.subcategory || appPreview.category }}
-                </span>
-                <span v-if="appPreview.version" class="pv-chip">v{{ appPreview.version }}</span>
-                <span v-if="appPreview.size" class="pv-chip">{{ appPreview.size }}</span>
-                <span
-                  v-for="t in appPreview.tags" :key="t" class="pv-chip"
-                  :style="{ color: tagColor(t), background: `color-mix(in srgb, ${tagColor(t)} 13%, transparent)` }"
-                >{{ t }}</span>
+          <div class="pv-cap order-cap">详情页模块顺序 · 拖动卡片调整位置</div>
+          <label class="nv-check section-mode">
+            <input type="checkbox" v-model="appForm.useGlobalSections" @change="onAppSectionModeChange" />
+            使用全站统一排序（所有 APP 详情页）
+          </label>
+          <p class="section-mode-hint">
+            {{ appForm.useGlobalSections
+              ? '当前使用全站统一顺序；在下方拖动或点 👁 隐藏模块，会改为该 APP 的独立设置并自动取消此勾选。'
+              : '当前使用独立顺序；拖动或点 👁 只影响这一个 APP，其他 APP 仍使用全站统一设置。' }}
+          </p>
+          <div class="section-sort-list">
+            <div v-for="key in appOrderedSections" :key="key" class="section-card"
+              :class="{ dragging: dragSectionType === 'app' && dragSectionKey === key, 'drag-over': dragSectionType === 'app' && dragSectionOver === key && dragSectionKey !== key, 'is-hidden': appForm.hiddenSections.includes(key) }"
+              draggable="true"
+              @dragstart="onSectionDragStart($event, key, 'app')"
+              @dragover="onSectionDragOver($event, key, 'app')"
+              @drop="onSectionDrop($event, key, 'app')"
+              @dragend="onSectionDragEnd">
+              <div class="section-head">
+                <span class="sort-handle" title="拖动排序">⠿</span>
+                <b>{{ sectionIcon(key, 'app') }} {{ sectionLabel(key, 'app') }}</b>
+                <button class="sec-eye" :title="appForm.hiddenSections.includes(key) ? '点击显示该模块' : '点击隐藏该模块'"
+                  @click.stop="toggleSectionHidden(key, 'app')">
+                  {{ appForm.hiddenSections.includes(key) ? '🙈' : '👁' }}
+                </button>
+                <span class="section-index">{{ appOrderedSections.indexOf(key) + 1 }}</span>
+              </div>
+              <div class="section-body">
+                <template v-if="key === 'hero'">
+                  <div class="pv-hero">
+                    <span class="pv-thumb">
+                      <img v-if="appPreview.icon" :src="appPreview.icon" alt="" referrerpolicy="no-referrer" />
+                      <span v-else class="pv-fb">{{ (appPreview.name || '?').charAt(0).toUpperCase() }}</span>
+                    </span>
+                    <div class="pv-info">
+                      <b>{{ appPreview.name }}</b>
+                      <i>{{ appPreview.description || '暂无简介' }}</i>
+                      <div class="pv-meta">
+                        <span class="pv-chip accent">{{ appPreviewPlatform }}</span>
+                        <span v-if="appPreview.subcategory || appPreview.category" class="pv-chip">
+                          {{ appPreview.subcategory || appPreview.category }}
+                        </span>
+                        <span v-if="appPreview.version" class="pv-chip">v{{ appPreview.version }}</span>
+                        <span v-if="appPreview.size" class="pv-chip">{{ appPreview.size }}</span>
+                        <span
+                          v-for="t in appPreview.tags" :key="t" class="pv-chip"
+                          :style="{ color: tagColor(t), background: `color-mix(in srgb, ${tagColor(t)} 13%, transparent)` }"
+                        >{{ t }}</span>
+                      </div>
+                    </div>
+                  </div>
+                </template>
+                <template v-else-if="key === 'details'">
+                  <div v-if="appPreviewDetails" class="pv-md md-doc" v-html="appPreviewDetails"></div>
+                  <div v-else class="pv-noshot">填写「详情介绍」后,这里会实时渲染 Markdown</div>
+                </template>
+                <template v-else-if="key === 'netdisk'">
+                  <div class="pv-link-tags">
+                    <span class="pv-chip">📦 网盘资源 {{ appPreview.netdiskLinks.filter((l) => l.url.trim()).length }} 个</span>
+                  </div>
+                </template>
+                <template v-else-if="key === 'shots'">
+                  <div v-if="appPreview.screenshots.length" class="pv-shot app-shot">
+                    <img :src="appPreview.screenshots[0]" alt="运行截图" referrerpolicy="no-referrer" />
+                  </div>
+                  <div v-else class="pv-noshot">上传运行截图后,这里会实时预览</div>
+                </template>
+                <template v-else-if="key === 'stats'">
+                  <div class="pv-link-tags">
+                    <span class="pv-chip">🔥 热度</span><span class="pv-chip">👁 浏览</span>
+                    <span class="pv-chip">🚀 下载</span><span class="pv-chip">❤️ 点赞</span>
+                  </div>
+                </template>
+                <template v-else-if="key === 'actions'">
+                  <div class="pv-link-tags">
+                    <span class="pv-chip">⬇ 下载安装</span><span class="pv-chip">🤍 点赞</span><span class="pv-chip">📋 复制链接</span>
+                  </div>
+                </template>
+                <template v-else>
+                  <div class="pv-noshot">{{ sectionLabel(key, 'app') }}模块</div>
+                </template>
               </div>
             </div>
           </div>
-
-          <template v-if="appPreviewDetails">
-            <div class="pv-cap">应用详情(Markdown)</div>
-            <div class="pv-md md-doc" v-html="appPreviewDetails"></div>
-          </template>
-          <div v-else class="pv-noshot">填写「详情介绍」后,这里会实时渲染 Markdown</div>
-
-          <template v-if="appPreview.screenshots.length">
-            <div class="pv-cap">运行截图({{ appPreview.screenshots.length }} 张)</div>
-            <div class="pv-shot app-shot">
-              <img :src="appPreview.screenshots[0]" alt="运行截图" referrerpolicy="no-referrer" />
-            </div>
-          </template>
         </div>
       </div>
 
@@ -5338,9 +6873,75 @@ defineExpose({ openAddSite });
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .ad-head-add { flex: none; }
+/* 广告视图切换(列表 / 页面位置图) */
+.ad-view-switch { display: inline-flex; align-items: center; gap: 4px; flex: none; background: var(--bg-soft); border: 1px solid var(--border); border-radius: 9px; padding: 2px; }
+.ad-view-switch .vbtn {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 28px; line-height: 1; box-sizing: border-box;
+  border: none; background: transparent; color: var(--text-soft);
+  padding: 0 10px; border-radius: 7px; font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+.ad-view-switch .vbtn.active { background: var(--card); color: var(--accent); box-shadow: 0 1px 3px rgba(0,0,0,.08); font-weight: 600; }
+.hint-inline { font-size: 11px; color: var(--text-soft); font-weight: 400; }
+.scope-badge { color: var(--accent); background: var(--accent-soft); border-radius: 5px; padding: 0 5px; font-size: 11px; }
 @media (max-width: 760px) {
   .ad-head-hint, .bar-hint { display: none; }
   .bar-head .slim { width: 150px; }
+  .ad-head { flex-wrap: wrap; }
+}
+
+/* ===== 广告页面位置图(可视化预览) ===== */
+.ad-map { padding: 2px 0 8px; }
+.ad-map-tip {
+  font-size: 12px; color: var(--text-soft); line-height: 1.6;
+  background: var(--accent-soft); border: 1px solid var(--border);
+  border-radius: 10px; padding: 8px 12px; margin-bottom: 12px;
+}
+.mock-page {
+  border: 1px solid var(--border); border-radius: 14px; background: var(--bg-soft);
+  padding: 12px; overflow: hidden;
+}
+.mock-topbar {
+  border: 1px dashed var(--border); border-radius: 8px; padding: 7px 10px;
+  font-size: 12px; color: var(--text-soft); background: var(--card); margin-bottom: 10px;
+}
+.mock-cols { display: flex; gap: 10px; align-items: flex-start; }
+.mock-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.mock-side { flex: 0 0 150px; }
+.mock-detail-cols { display: flex; gap: 10px; align-items: flex-start; }
+.mock-detail-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.mock-rail { flex: 0 0 150px; }
+.mock-content-line {
+  border: 1px dashed var(--border); border-radius: 8px; padding: 10px;
+  font-size: 11.5px; color: var(--text-soft); background: var(--card); text-align: center;
+}
+.mock-content-line.hint-line { border-style: solid; opacity: .7; padding: 6px; }
+.mock-slot-wrap { display: flex; flex-direction: column; gap: 8px; }
+.mock-slot {
+  border: 1px solid var(--accent); border-radius: 10px; background: var(--card);
+  padding: 8px 10px; min-height: 46px;
+}
+.slot-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  font-size: 12px; font-weight: 600; color: var(--accent); margin-bottom: 6px;
+}
+.slot-add {
+  flex: none; width: 20px; height: 20px; line-height: 18px; text-align: center;
+  border: 1px solid var(--accent); border-radius: 6px; background: var(--accent-soft);
+  color: var(--accent); font-size: 14px; cursor: pointer; padding: 0;
+}
+.slot-add:hover { background: var(--accent); color: #fff; }
+.slot-ads { display: flex; flex-wrap: wrap; gap: 5px; }
+.slot-ad {
+  border: 1px solid var(--border); border-radius: 7px; background: var(--bg-soft);
+  color: var(--text); font-size: 11.5px; padding: 3px 8px; cursor: pointer;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.slot-ad:hover { border-color: var(--accent); color: var(--accent); }
+.slot-ad.off { opacity: .5; text-decoration: line-through; }
+.slot-empty { font-size: 11px; color: var(--text-soft); opacity: .7; }
+@media (max-width: 640px) {
+  .mock-side, .mock-rail { flex-basis: 110px; }
 }
 
 /* 分组标题 */
@@ -5587,6 +7188,13 @@ h3 { margin: 0; }
 .app-cat { font-style: normal; color: var(--accent); }
 .app-cat.none { color: var(--text-soft); }
 .shot-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+/* APP 网盘链接表单 */
+.link-module { padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-soft); }
+.link-module .hint { margin: -2px 0 8px; font-size: 11.5px; }
+.link-module .label-row { margin-bottom: 2px; justify-content: space-between; }
+.link-row { gap: 6px; margin-bottom: 6px; }
+.label-input { flex: 0 0 130px; }
+.code-input { flex: 0 0 78px; }
 .shot-thumb {
   position: relative; width: 108px; height: 68px;
   border-radius: 10px; overflow: hidden;
@@ -5752,19 +7360,19 @@ h3 { margin: 0; }
 /* ===== 数据可视化面板 ===== */
 .dash-body { padding-right: 6px; }
 .dash-kpis {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px;
   margin-bottom: 14px;
 }
-.dash-kpis.wap-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.dash-kpis.wap-kpis { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .dash-kpi {
   position: relative; display: flex; align-items: center; gap: 10px;
   padding: 13px 14px; border-radius: 14px;
   border: 1px solid var(--border); background: var(--panel-solid);
-  overflow: hidden;
 }
+.dash-kpi:hover { z-index: 5; }
 .dash-kpi::after {
-  content: ''; position: absolute; right: -18px; top: -18px; width: 60px; height: 60px;
-  border-radius: 50%; background: var(--accent-soft); opacity: 0.5; pointer-events: none;
+  content: ''; position: absolute; right: 6px; top: 6px; width: 30px; height: 30px;
+  border-radius: 50%; background: var(--accent-soft); opacity: 0.35; pointer-events: none;
 }
 .dash-kpi-ico {
   flex: none; width: 40px; height: 40px; border-radius: 11px;
@@ -5774,9 +7382,20 @@ h3 { margin: 0; }
 .dash-kpi-meta b { font-size: 22px; line-height: 1.1; font-weight: 700; color: var(--text); }
 .dash-kpi-meta span { font-size: 11.5px; color: var(--text-soft); }
 .dash-kpi-tip {
-  position: absolute; right: 9px; bottom: 9px; font-style: normal;
-  font-size: 10px; color: var(--text-soft); opacity: 0.7; cursor: help;
+  position: absolute; left: 0; top: calc(100% + 6px); transform: translateY(-4px);
+  width: max-content; max-width: 100%; padding: 6px 8px; border-radius: 8px;
+  background: var(--text); color: var(--panel-solid);
+  font-style: normal; font-size: 11px; line-height: 1.4; text-align: left; white-space: normal;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .18);
+  opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity .15s ease, transform .15s ease, visibility .15s ease;
+  z-index: 30;
 }
+.dash-kpi-tip::before {
+  content: ''; position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%);
+  border: 5px solid transparent; border-bottom-color: var(--text);
+}
+.dash-kpi:hover .dash-kpi-tip { opacity: 1; visibility: visible; transform: translateY(0); }
 .dash-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .dash-card {
   border: 1px solid var(--border); border-radius: 14px;
@@ -6309,6 +7928,10 @@ h3 { margin: 0; }
 /* 广告管理 */
 .ad-row .toggle-on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .ad-row .toggle-off { color: var(--text-soft); }
+/* 投放时间段状态:投放中=绿,未开始=蓝,已过期=灰 */
+.ad-time-live { color: #16a34a; font-weight: 600; }
+.ad-time-pending { color: #2563eb; font-weight: 600; }
+.ad-time-expired { color: var(--text-soft); font-weight: 600; }
 .icon-preview.wide { width: 56px; }
 .icon-preview.wide img { width: 100%; height: 100%; object-fit: cover; }
 
@@ -6326,7 +7949,8 @@ h3 { margin: 0; }
 }
 /* 表单很长时,取消/保存固定在左栏底部 */
 .site-form .actions,
-.app-form .actions {
+.app-form .actions,
+.ad-form .actions {
   position: sticky; bottom: 0; z-index: 1;
   margin-top: 18px; padding: 10px 0 2px;
   background: var(--panel-solid);
@@ -6373,6 +7997,44 @@ h3 { margin: 0; }
 .pv-shot { border-radius: 10px; overflow: hidden; border: 1px solid var(--border); }
 .pv-shot img { width: 100%; display: block; aspect-ratio: 16 / 9; object-fit: cover; object-position: top; }
 .pv-noshot { font-size: 11.5px; color: var(--text-soft); }
+/* 详情页模块拖拽排序卡片(网站 / APP,与影视后台保持一致) */
+.order-cap { color: var(--accent); font-weight: 600; }
+.section-mode { margin: 4px 0 2px; font-size: 11.5px; }
+.section-mode-hint { margin: 0 0 8px; font-size: 11px; line-height: 1.55; color: var(--text-soft); }
+.global-section-modal { width: min(460px, 100%); }
+.global-section-card .section-head { padding: 10px 12px; }
+.section-sort-list { display: flex; flex-direction: column; gap: 8px; }
+.section-card {
+  border: 1px solid var(--border); border-radius: 12px; background: var(--panel-solid);
+  overflow: hidden; cursor: grab;
+  transition: border-color 0.18s, box-shadow 0.18s, opacity 0.18s, transform 0.18s;
+}
+.section-card:active { cursor: grabbing; }
+.section-card:hover { border-color: var(--accent); box-shadow: var(--shadow-hover); }
+.section-card.dragging { opacity: 0.45; transform: scale(0.99); }
+.section-card.drag-over { border-color: var(--accent); border-style: dashed; background: var(--accent-soft); }
+.section-head {
+  display: flex; align-items: center; gap: 6px; padding: 7px 9px;
+  background: var(--accent-soft);
+}
+.section-head b { font-size: 12px; }
+.sort-handle { font-size: 15px; color: var(--accent); line-height: 1; user-select: none; }
+.section-index {
+  margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 6px;
+  display: flex; align-items: center; justify-content: center; font-size: 10.5px;
+  color: #fff; background: var(--accent);
+}
+.sec-eye {
+  margin-left: auto; flex: none; border: 0; background: transparent; cursor: pointer;
+  font-size: 14px; line-height: 1; padding: 3px 4px; border-radius: 6px;
+}
+.sec-eye:hover { background: var(--bg-soft); }
+.section-head .sec-eye + .section-index { margin-left: 0; }
+.section-card.is-hidden { opacity: 0.55; }
+.section-card.is-hidden .section-head b { text-decoration: line-through; color: var(--text-soft); }
+.section-body { padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.section-body .pv-md { max-height: 160px; }
+.pv-link-tags { display: flex; flex-wrap: wrap; gap: 5px; }
 textarea.input.code {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 12.5px; line-height: 1.6; resize: vertical; white-space: pre;
@@ -6391,10 +8053,23 @@ textarea.input.code {
 /* 广告表单:左侧表单 + 右侧实时效果图(按首页真实宽度渲染后缩放适配) */
 .ad-modal {
   display: grid; grid-template-columns: minmax(360px, 460px) minmax(0, 1fr); gap: 22px;
-  width: 100%; max-width: min(1560px, 94vw); align-items: start;
+  width: 100%; max-width: min(1560px, 94vw);
+  /* 覆盖全局 .modal 的整窗滚动:左右两栏等高、各自独立滚动 */
+  height: min(86vh, 820px); max-height: 86vh; overflow: hidden; align-items: stretch;
 }
-.ad-form { min-width: 0; }
-.ad-preview { display: flex; flex-direction: column; gap: 10px; }
+.ad-form {
+  min-width: 0; height: 100%;
+  overflow-y: auto; overscroll-behavior: contain; padding-right: 8px;
+}
+/* 滚动条细化,避免挤压表单 */
+.ad-form::-webkit-scrollbar { width: 6px; }
+.ad-form::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
+.ad-del-btn { color: var(--danger); border-color: var(--danger); }
+.ad-del-btn:hover { background: var(--danger); color: #fff; }
+.ad-preview {
+  display: flex; flex-direction: column; gap: 10px;
+  height: 100%; min-height: 0; overflow-y: auto; padding-right: 4px;
+}
 .ad-preview-head {
   display: flex; align-items: center; gap: 8px;
   font-size: 13px; font-weight: 700; color: var(--text-soft);
@@ -6404,23 +8079,56 @@ textarea.input.code {
   background: var(--accent-soft); border-radius: 999px; padding: 2px 9px;
 }
 .ad-preview-stage {
-  display: flex; flex-direction: column; justify-content: center; align-items: flex-start;
-  min-height: 120px; padding: 12px;
+  display: flex; justify-content: center; align-items: flex-start;
+  min-height: 200px; padding: 12px;
   border: 1px dashed var(--border); border-radius: 14px;
   background: var(--bg-soft);
-  overflow-x: auto;
+  overflow: hidden;
 }
-.ad-preview-canvas { flex: none; }
-/* 抵消 AdZone 在首页使用的区块间距 */
-.ad-preview-canvas :deep(.ad-zone) { margin: 0; }
-/* 侧栏位(190px 真实宽度)居中显示 */
-.ad-preview-stage.sidebar { align-items: center; }
-.ad-preview-empty {
-  font-size: 12.5px; color: var(--text-soft); text-align: center; line-height: 1.9;
-  padding: 24px 8px; align-self: center;
+.pv-canvas { flex: none; transform-origin: top center; }
+/* 页面骨架:用占位块还原首页/详情页/分类页的真实布局,广告嵌在对应高亮槽位 */
+.pv-page {
+  width: 100%; box-sizing: border-box; padding: 10px 14px 14px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+  color: var(--text); font-size: 12px;
 }
+.pv-topbar { display: flex; align-items: center; gap: 10px; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--border); }
+.pv-logo { width: 26px; height: 26px; border-radius: 7px; background: var(--accent); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; }
+.pv-search { flex: 1; height: 26px; border: 1px solid var(--border); border-radius: 7px; display: flex; align-items: center; padding: 0 10px; color: var(--text-soft); font-size: 11px; }
+.pv-btn { height: 26px; padding: 0 12px; border-radius: 7px; background: var(--accent); color: #fff; display: inline-flex; align-items: center; font-size: 11px; }
+.pv-body { display: flex; gap: 12px; align-items: stretch; }
+.pv-body3 { display: grid; grid-template-columns: 180px minmax(0, 1fr) 180px; gap: 12px; }
+.pv-side { flex: 0 0 180px; width: 180px; display: flex; flex-direction: column; gap: 8px; }
+.pv-body3 .pv-side { width: 100%; flex: none; }
+.pv-navline { height: 30px; border: 1px dashed var(--border); border-radius: 7px; display: flex; align-items: center; padding: 0 10px; color: var(--text-soft); font-size: 11px; }
+.pv-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.pv-blocklabel { font-size: 11px; font-weight: 600; color: var(--text-soft); padding: 6px 2px 2px; }
+.pv-paraline { height: 12px; border-radius: 4px; background: var(--bg-soft); }
+.pv-paraline.short { width: 60%; }
+.pv-minicards { display: flex; gap: 8px; }
+.pv-minicards i { flex: 1; height: 40px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-soft); }
+/* 槽位:空闲显示虚线占位;激活显示实线高亮并渲染真实广告 */
+.pv-slot { border-radius: 9px; padding: 4px; min-height: 34px; box-sizing: border-box; }
+.pv-slot-idle {
+  display: flex; align-items: center; justify-content: center; min-height: 26px;
+  border: 1px dashed var(--border); border-radius: 7px;
+  color: var(--text-soft); opacity: .65; font-size: 10.5px; text-align: center; padding: 4px 8px;
+}
+.pv-slot.on { border: 2px solid var(--accent); background: var(--accent-soft); }
+.pv-slot-ph { display: flex; align-items: center; justify-content: center; min-height: 30px; color: var(--accent); font-size: 11px; }
+.pv-slot.on :deep(.ad-zone) { margin: 0; }
+.pv-slot.on :deep(.ad-img img) { max-height: 220px; object-fit: cover; }
+/* 卡片广告预览:与首页/分类页网格一致(每格约 232px 起),不要铺满整行 */
+.pv-grid-preview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-items: start; }
+.pv-grid-ph { height: 210px; border: 1px dashed var(--border); border-radius: 14px; background: var(--bg-soft); }
+.pv-grid-preview :deep(.card),
+.pv-grid-preview :deep(.app-card),
+.pv-grid-preview :deep(.media-card),
+.pv-grid-preview :deep(.article-card) { width: 100%; min-width: 0; }
 @media (max-width: 900px) {
-  .ad-modal { grid-template-columns: 1fr; }
+  .ad-modal { grid-template-columns: 1fr; height: auto; max-height: 86vh; overflow-y: auto; }
+  .ad-form { height: auto; overflow: visible; padding-right: 0; }
+  .ad-preview { height: auto; overflow: visible; padding-right: 0; }
 }
 
 /* 评论管理 */
@@ -6578,7 +8286,7 @@ textarea.input.code {
   }
   .app-form, .site-form { height: auto; overflow: visible; padding-right: 0; }
   .app-preview, .site-preview { height: auto; max-height: none; overflow: visible; }
-  .app-form .actions, .site-form .actions { position: static; }
+  .app-form .actions, .site-form .actions, .ad-form .actions { position: static; }
 }
 
 /* ===== 移动端(≤480px)管理面板整体收紧,放大内容区 ===== */
@@ -6622,7 +8330,7 @@ textarea.input.code {
   .target-rank-tip, .wap-tooltip { max-width: 200px; font-size: 11px; padding: 8px 10px; }
 
   /* ===== 分类管理列表:两行布局,名称不被挤压 ===== */
-  .cat-item, .app-cat-item, .media-cat-item {
+  .cat-item, .app-cat-item, .media-cat-item, .article-cat-item {
     display: grid !important;
     grid-template-columns: auto 34px minmax(0, 1fr) auto;
     grid-template-rows: auto auto;
@@ -6630,17 +8338,17 @@ textarea.input.code {
     gap: 4px 8px;
     padding: 9px 10px;
   }
-  .cat-item > .drag-handle, .app-cat-item > .drag-handle, .media-cat-item > .drag-handle { grid-column: 1; grid-row: 1 / 3; align-self: center; }
-  .cat-item > .cat-badge, .app-cat-item > .cat-badge, .media-cat-item > .cat-badge { grid-column: 2; grid-row: 1 / 3; width: 30px; height: 30px; }
-  .cat-item > .meta, .app-cat-item > .meta, .media-cat-item > .meta { grid-column: 3; grid-row: 1; display: block; }
-  .cat-item > .meta b, .app-cat-item > .meta b, .media-cat-item > .meta b {
+  .cat-item > .drag-handle, .app-cat-item > .drag-handle, .media-cat-item, .article-cat-item > .drag-handle { grid-column: 1; grid-row: 1 / 3; align-self: center; }
+  .cat-item > .cat-badge, .app-cat-item > .cat-badge, .media-cat-item, .article-cat-item > .cat-badge { grid-column: 2; grid-row: 1 / 3; width: 30px; height: 30px; }
+  .cat-item > .meta, .app-cat-item > .meta, .media-cat-item, .article-cat-item > .meta { grid-column: 3; grid-row: 1; display: block; }
+  .cat-item > .meta b, .app-cat-item > .meta b, .media-cat-item, .article-cat-item > .meta b {
     display: block; font-size: 14px; line-height: 1.4;
     white-space: normal; overflow: visible; word-break: break-word;
   }
-  .cat-item > .meta .url, .app-cat-item > .meta .url, .media-cat-item > .meta .url { display: block; font-size: 11.5px; margin-top: 1px; }
-  .cat-item > .cnt-badge, .app-cat-item > .cnt-badge, .media-cat-item > .cnt-badge { grid-column: 4; grid-row: 1; font-size: 11px; padding: 3px 8px; }
-  .cat-item > .ops, .app-cat-item > .ops, .media-cat-item > .ops { grid-column: 3 / 5; grid-row: 2; justify-content: flex-end; }
-  .cat-item > .ops .btn, .app-cat-item > .ops .btn, .media-cat-item > .ops .btn { padding: 5px 14px; }
+  .cat-item > .meta .url, .app-cat-item > .meta .url, .media-cat-item, .article-cat-item > .meta .url { display: block; font-size: 11.5px; margin-top: 1px; }
+  .cat-item > .cnt-badge, .app-cat-item > .cnt-badge, .media-cat-item, .article-cat-item > .cnt-badge { grid-column: 4; grid-row: 1; font-size: 11px; padding: 3px 8px; }
+  .cat-item > .ops, .app-cat-item > .ops, .media-cat-item, .article-cat-item > .ops { grid-column: 3 / 5; grid-row: 2; justify-content: flex-end; }
+  .cat-item > .ops .btn, .app-cat-item > .ops .btn, .media-cat-item, .article-cat-item > .ops .btn { padding: 5px 14px; }
   /* 二级分类:标签区左对齐贴齐图标,添加按钮换行独占,避免与标签挤在一起 */
   .sub-line { padding: 2px 0 8px 8px; gap: 6px; }
   .sub-line-label { width: 100%; margin-bottom: 1px; }

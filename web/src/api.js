@@ -124,12 +124,39 @@ export const api = {
   updateMedia: (id, body) => request(`/api/media/${id}`, { method: 'PUT', body }),
   deleteMedia: (id, silent = false) => request(`/api/media/${id}`, { method: 'DELETE', silent }),
   reorderMedias: (items) => request('/api/media/reorder', { method: 'PUT', body: { items } }),
+  // 从视频 CMS 详情接口一键解析并预填表单(后端做白名单代理)
+  parseVod: (url) => request('/api/media/parse', { method: 'POST', body: { url } }),
   mediaClick: (id) => request(`/api/media/${id}/click`, { method: 'POST' }),
   mediaView: (id) => request(`/api/media/${id}/view`, { method: 'POST' }),
   mediaLike: (id) => request(`/api/media/${id}/like`, { method: 'POST' }),
   mediaUnlike: (id) => request(`/api/media/${id}/like`, { method: 'DELETE' }),
 
-  // 公共评论区(网站、APP 与影视详情页共用)
+  // 文章分类(与网站 / APP / 影视分类独立)
+  articleCategories: () => request('/api/article-categories'),
+  createArticleCategory: (body) => request('/api/article-categories', { method: 'POST', body }),
+  updateArticleCategory: (id, body) => request(`/api/article-categories/${id}`, { method: 'PUT', body }),
+  deleteArticleCategory: (id, silent = false) => request(`/api/article-categories/${id}`, { method: 'DELETE', silent }),
+  reorderArticleCategories: (items) => request('/api/article-categories/reorder', { method: 'PUT', body: { items } }),
+  // 文章二级分类
+  articleSubcategories: (categoryId = '') =>
+    request(`/api/article-subcategories${categoryId ? `?categoryId=${categoryId}` : ''}`),
+  createArticleSubcategory: (body) => request('/api/article-subcategories', { method: 'POST', body }),
+  updateArticleSubcategory: (id, body) => request(`/api/article-subcategories/${id}`, { method: 'PUT', body }),
+  deleteArticleSubcategory: (id, silent = false) => request(`/api/article-subcategories/${id}`, { method: 'DELETE', silent }),
+  reorderArticleSubcategories: (items) => request('/api/article-subcategories/reorder', { method: 'PUT', body: { items } }),
+
+  // 文章
+  articles: (all = false) => request(all ? '/api/articles/all' : '/api/articles'),
+  createArticle: (body) => request('/api/articles', { method: 'POST', body }),
+  updateArticle: (id, body) => request(`/api/articles/${id}`, { method: 'PUT', body }),
+  deleteArticle: (id, silent = false) => request(`/api/articles/${id}`, { method: 'DELETE', silent }),
+  reorderArticles: (items) => request('/api/articles/reorder', { method: 'PUT', body: { items } }),
+  articleClick: (id) => request(`/api/articles/${id}/click`, { method: 'POST' }),
+  articleView: (id) => request(`/api/articles/${id}/view`, { method: 'POST' }),
+  articleLike: (id) => request(`/api/articles/${id}/like`, { method: 'POST' }),
+  articleUnlike: (id) => request(`/api/articles/${id}/like`, { method: 'DELETE' }),
+
+  // 公共评论区(网站、APP、影视与文章详情页共用)
   captcha: () => request('/api/captcha'),
   verifyCaptcha: (id, code) => request('/api/captcha/verify', { method: 'POST', body: { id, code } }),
   comments: (targetType, targetId) =>

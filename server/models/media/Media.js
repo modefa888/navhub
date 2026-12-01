@@ -25,8 +25,31 @@ const mediaSchema = new mongoose.Schema(
         url: { type: String, default: '', maxlength: 500 },
       },
     ],
+    playLinks: [
+      {
+        label: { type: String, default: '', maxlength: 30 },
+        url: { type: String, default: '', maxlength: 500 },
+      },
+    ],
+    netdiskLinks: [
+      {
+        label: { type: String, default: '', maxlength: 30 },
+        url: { type: String, default: '', maxlength: 500 },
+        code: { type: String, default: '', maxlength: 20 },        // 网盘提取码
+      },
+    ],
     tags: [{ type: String }],
     screenshots: [{ type: String }],                              // 剧照(多张)
+    usePlayer: { type: Boolean, default: false },                 // 播放链接在详情页内置播放器直接播放
+    // 详情页模块显示顺序,由后台预览卡片拖拽生成
+    sectionOrder: {
+      type: [String],
+      default: ['hero', 'player', 'share', 'play', 'netdisk', 'details', 'shots', 'stats', 'actions', 'related', 'comments'],
+    },
+    // 详情页被隐藏的模块 key(统一模式下由 Layout 决定)
+    hiddenSections: { type: [String], default: [] },
+    // true(默认):所有影视详情页使用后台设置的统一顺序与显示设置;false:当前影视使用自己的设置
+    useGlobalSections: { type: Boolean, default: true },
     order: { type: Number, default: 0 },
     enabled: { type: Boolean, default: true },
     views: { type: Number, default: 0 },

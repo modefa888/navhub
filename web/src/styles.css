@@ -112,6 +112,7 @@ textarea.input { resize: vertical; min-height: 60px; }
 }
 .modal h3 { margin: 0 0 16px; font-size: 17px; }
 .modal .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+.modal .actions .btn-reset-default { margin-right: auto; }
 
 .drawer {
   position: fixed; top: 0; right: 0; bottom: 0; z-index: 95;
@@ -165,6 +166,15 @@ html[data-theme='dark'] .skel::after {
 .skel-line { height: 13px; }
 .skel-title { height: 20px; width: 180px; margin-bottom: 16px; border-radius: 8px; }
 .skel-icon { width: 42px; height: 42px; border-radius: 11px; flex: none; }
+
+/* 详情页面包屑分类胶囊:点击跳转对应分类详情页(四类详情页共用) */
+.crumb-pill {
+  display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
+  font-size: 12.5px; line-height: 1.4; padding: 4px 10px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--card); color: var(--text-soft);
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+.crumb-pill:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 
 /* 拖拽中 */
 .dragging { opacity: 0.4; }

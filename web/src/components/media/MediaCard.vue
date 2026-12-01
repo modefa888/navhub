@@ -1,13 +1,15 @@
 <script setup>
-import { computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { navigate } from '../../store.js';
 
 // 影视卡片:首页影视区块与详情页「同类推荐」共用
 const props = defineProps({ media: { type: Object, required: true } });
+const badCover = ref(false);
 
 const cover = computed(() => props.media.backdrop || props.media.poster || '');
 const isPoster = computed(() => !props.media.backdrop && Boolean(props.media.poster));
 const cat = computed(() => props.media.subcategory || props.media.category || '影视分享');
+watch(cover, () => { badCover.value = false; });
 
 function go() {
   navigate(`/media/${props.media._id}`);
@@ -16,12 +18,13 @@ function go() {
 
 <template>
   <article class="media-card" :title="media.name" @click="go">
-    <div v-if="cover" class="cover" :class="{ poster: isPoster }">
-      <img :src="cover" :alt="`${media.name} 海报`" loading="lazy" draggable="false" />
+    <div class="cover" :class="{ poster: isPoster, 'cover-empty': !cover || badCover }">
+      <img v-if="cover && !badCover" :src="cover" :alt="`${media.name} 海报`"
+        loading="lazy" draggable="false" @error="badCover = true" />
+      <span v-else>🎬</span>
       <span v-if="media.rating" class="rating">⭐ {{ media.rating }}</span>
       <span v-if="media.status" class="status">{{ media.status }}</span>
     </div>
-    <div v-else class="cover cover-empty"><span>🎬</span></div>
 
     <div class="body">
       <div class="name-row">

@@ -10,7 +10,7 @@ function sectionKey(s) {
 }
 function sectionIcon(s) {
   if (s.type === 'cat') return `${s.cat.icon} `;
-  return `${s.meta?.emoji || (s.type === 'mediacat' ? '🎬' : '📱')} `;
+  return `${s.meta?.emoji || (s.type === 'mediacat' ? '🎬' : s.type === 'articlecat' ? '📰' : '📱')} `;
 }
 </script>
 

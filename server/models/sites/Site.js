@@ -12,6 +12,15 @@ const siteSchema = new mongoose.Schema(
     needVerify: { type: Boolean, default: false }, // 该站有访问验证(如 Cloudflare):详情页显示「需自行查看」,跳过延迟检测与自动截图
     category: { type: mongoose.Schema.Types.ObjectId, ref: 'Category', required: true, index: true },
     subcategory: { type: String, default: '', maxlength: 30 }, // 二级分类(自由文本,同一级分类下自定义)
+    // 详情页模块顺序:后台拖拽保存,旧数据缺少时自动按默认顺序补齐
+    sectionOrder: {
+      type: [String],
+      default: () => ['hero', 'details', 'shot', 'stats', 'actions', 'related', 'comments'],
+    },
+    // 详情页被隐藏的模块 key(统一模式下由 Layout 决定)
+    hiddenSections: { type: [String], default: [] },
+    // true(默认):所有网站详情页使用后台设置的统一顺序与显示设置;false:当前网站使用自己的设置
+    useGlobalSections: { type: Boolean, default: true },
     order: { type: Number, default: 0 },
     clicks: { type: Number, default: 0 },
     views: { type: Number, default: 0 }, // 详情页浏览量

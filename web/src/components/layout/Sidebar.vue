@@ -15,18 +15,22 @@ const items = computed(() =>
       };
     }
     const isMedia = s.type === 'mediacat';
+    const isArticle = s.type === 'articlecat';
     return {
       key: s.key,
       jumpId: s.key,
-      icon: s.meta.emoji || (isMedia ? '🎬' : '📱'),
+      icon: s.meta.emoji || (isMedia ? '🎬' : isArticle ? '📰' : '📱'),
       img: s.meta.icon || '',
       name: s.name,
       count: isMedia
         ? store.medias.filter((m) => m.category === s.name).length
-        : store.apps.filter((a) => (a.category || 'APP 推荐') === s.name).length,
+        : isArticle
+          ? store.articles.filter((a) => a.category === s.name).length
+          : store.apps.filter((a) => (a.category || 'APP 推荐') === s.name).length,
       cat: null,
-      isApp: !isMedia,
+      isApp: !isMedia && !isArticle,
       isMedia,
+      isArticle,
     };
   })
 );
@@ -90,14 +94,18 @@ function onDrop(e, target) {
         :key="it.key"
         class="cat"
         :class="{ active: store.activeCategoryId === it.jumpId, app: it.isApp, media: it.isMedia }"
-        :draggable="store.isAdmin && !it.isApp && !it.isMedia"
+        :draggable="store.isAdmin && !it.isApp && !it.isMedia && !it.isArticle"
         @click="jump(it.jumpId)"
-        @dragstart="!it.isApp && !it.isMedia && onDragStart($event, it.cat)"
+        @dragstart="!it.isApp && !it.isMedia && !it.isArticle && onDragStart($event, it.cat)"
         @dragover.prevent
         @drop="onDrop($event, it)"
         :title="it.isApp
           ? `${it.name}(APP 分类)· 点击跳到 APP 区块`
-          : (it.isMedia ? `${it.name}(影视分类)· 点击跳到影视区块` : (store.isAdmin ? '点击跳转,拖拽可排序' : it.cat.description))"
+          : (it.isMedia
+            ? `${it.name}(影视分类)· 点击跳到影视区块`
+            : (it.isArticle
+              ? `${it.name}(文章分类)· 点击跳到文章区块`
+              : (store.isAdmin ? '点击跳转,拖拽可排序' : (it.cat?.description || ''))))"
       >
         <span class="ic">
           <img v-if="it.img" :src="it.img" alt="" class="ic-img" referrerpolicy="no-referrer" />

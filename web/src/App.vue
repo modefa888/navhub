@@ -15,6 +15,9 @@ import SettingsPage from './pages/SettingsPage.vue';
 import SiteDetailPage from './pages/SiteDetailPage.vue';
 import AppDetailPage from './pages/AppDetailPage.vue';
 import MediaDetailPage from './pages/MediaDetailPage.vue';
+import ArticleDetailPage from './pages/ArticleDetailPage.vue';
+import CategoryDetailPage from './pages/CategoryDetailPage.vue';
+import { parseCategoryRoute } from './utils/categoryRoute.js';
 
 applyTheme();
 
@@ -49,6 +52,8 @@ async function checkToken() {
 const route = ref(location.pathname + location.search);
 window.addEventListener('popstate', () => (route.value = location.pathname + location.search));
 const pathOnly = computed(() => route.value.split('?')[0]);
+// 详情页链接但找不到对应内容:显示友好提示,不再静默回退到首页
+const isDetailRoute = computed(() => /^\/(site|app|media|movie|article|category)\//.test(pathOnly.value));
 
 // 详情页/设置页切换时由 script 自己控制滚动位置,禁用浏览器自动恢复
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
@@ -162,6 +167,20 @@ const detailMedia = computed(() => {
   if (!m) return null;
   return store.medias.find((x) => x._id === m[1]) || null;
 });
+const detailArticle = computed(() => {
+  const m = route.value.match(/^\/article\/([a-f0-9]{24})$/i);
+  if (!m) return null;
+  return store.articles.find((x) => x._id === m[1]) || null;
+});
+const categoryRoute = computed(() => parseCategoryRoute(route.value));
+const categoryLoading = computed(() => {
+  const c = categoryRoute.value;
+  if (!c) return false;
+  if (c.type === 'app') return store.appsLoading;
+  if (c.type === 'media') return store.mediasLoading;
+  if (c.type === 'article') return store.articlesLoading;
+  return store.loading;
+});
 </script>
 
 <template>
@@ -184,14 +203,26 @@ const detailMedia = computed(() => {
     <DetailSkeleton
       v-if="(store.loading && pathOnly.startsWith('/site/') && !detailSite)
         || (pathOnly.startsWith('/app/') && store.appsLoading && !detailApp)
-        || (/^\/(media|movie)\//.test(pathOnly) && store.mediasLoading && !detailMedia)"
+        || (/^\/(media|movie)\//.test(pathOnly) && store.mediasLoading && !detailMedia)
+        || (pathOnly.startsWith('/article/') && store.articlesLoading && !detailArticle)
+        || categoryLoading"
     />
     <SiteDetailPage v-else-if="detailSite" :site="detailSite" />
     <AppDetailPage v-else-if="detailApp" :app="detailApp" />
     <MediaDetailPage v-else-if="detailMedia" :media="detailMedia" />
+    <ArticleDetailPage v-else-if="detailArticle" :article="detailArticle" />
+    <CategoryDetailPage v-else-if="categoryRoute" :type="categoryRoute.type" :name="categoryRoute.name" :sub="categoryRoute.sub" />
     <SettingsPage v-else-if="pathOnly === '/settings'" :route-path="route" />
     <HomeSkeleton v-else-if="store.loading" class="flex-fill" />
     <ErrorState v-else-if="store.error" class="flex-fill" :countdown="retryCountdown" @retry="manualRetry" />
+    <div v-else-if="isDetailRoute" class="missing-detail flex-fill">
+      <div class="missing-card">
+        <span class="missing-icon">🔍</span>
+        <h2>内容不存在或已下线</h2>
+        <p>这个链接对应的内容没有找到，可能已被删除。</p>
+        <button class="btn primary" @click="navigate('/')">返回首页</button>
+      </div>
+    </div>
     <HomePage v-else />
 
     <FooterBar :show-ad="pathOnly === '/'" />
@@ -206,4 +237,13 @@ const detailMedia = computed(() => {
 /* 设置页:锁定一屏高度,管理面板内部滚动,页面本身不出现滚动条 */
 .app-shell.settings-mode { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
 .flex-fill { flex: 1; }
+.missing-detail { display: flex; align-items: center; justify-content: center; padding: 60px 20px; }
+.missing-card {
+  width: min(400px, 100%); padding: 34px 28px; border-radius: 20px;
+  background: var(--card); border: 1px solid var(--border); box-shadow: var(--shadow);
+  text-align: center;
+}
+.missing-icon { font-size: 34px; }
+.missing-card h2 { margin: 10px 0 6px; font-size: 18px; }
+.missing-card p { margin: 0 0 18px; font-size: 13px; color: var(--text-soft); }
 </style>

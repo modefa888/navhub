@@ -5,6 +5,7 @@ import AppCard from './AppCard.vue';
 import AdAppCard from '../ads/AdAppCard.vue';
 import { isAdVisible } from '../../composables/useAdClose.js';
 import { slotOf } from '../../utils/adSlot.js';
+import { cardAdOnPage } from '../../utils/cardAdScope.js';
 
 // 首页 APP 区:每个 APP 一级分类一个区块(区块先后顺序由分类页混排决定)
 const props = defineProps({
@@ -25,11 +26,12 @@ const appCatNames = computed(() => {
 const firstAppCat = computed(() => appCatNames.value[0] || 'APP 推荐');
 const cardAds = computed(() =>
   store.ads
-    .filter((a) => a.type === 'appcard' && a.position === 'appinline' && isAdVisible(a))
+    .filter((a) => a.type === 'appcard' && a.position === 'appinline' && isAdVisible(a) && cardAdOnPage(a, 'home'))
     .filter((a) => {
-      const target = (a.appCategory && appCatNames.value.includes(a.appCategory))
-        ? a.appCategory
-        : firstAppCat.value;
+      // 目标分类必须是真实存在的 APP 分类:影视/文章等其它分类页复用了 appcard 类型,
+      // 不能让它们在首页回退到第一个 APP 分类而错误显示
+      if (a.appCategory && !appCatNames.value.includes(a.appCategory)) return false;
+      const target = a.appCategory || firstAppCat.value;
       return target === props.catName;
     })
 );

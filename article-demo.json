@@ -1,0 +1,115 @@
+{
+  "kind": "articles",
+  "exportedAt": "2026-12-01T00:00:00.000Z",
+  "count": 5,
+  "items": [
+    {
+      "name": "从零搭建个人导航站：完整入门指南",
+      "category": "建站教程",
+      "subcategory": "新手入门",
+      "cover": "https://picsum.photos/seed/navhub-guide/800/500",
+      "author": "导航君",
+      "source": "NavHub 编辑部",
+      "publishDate": "2026-11-28",
+      "description": "手把手教你从零开始搭建属于自己的网址导航站，涵盖域名、服务器、数据配置与上线全流程，零基础也能跟着做。",
+      "details": "## 前言\n\n我一直觉得，每个人都应该拥有一个属于自己的「上网入口」。浏览器书签栏越堆越长，换设备后又要重新整理——一个简洁的导航站能完美解决这些问题。\n\n> 本文面向完全零基础的朋友，跟着做就能上线，遇到问题可以在评论区留言。\n\n## 一、准备基础环境\n\n1. **域名**：建议选简短好记的 `.com` 或 `.cn`\n2. **服务器**：初期 1 核 1G 足够，月成本约几十元\n3. **程序**：本文以 NavHub 为例，开源、配置简单\n\n## 二、部署步骤\n\n```bash\n# 克隆项目\ngit clone https://github.com/yourname/navhub.git\ncd navhub\n\n# 安装依赖\nnpm install\n\n# 启动服务\nnpm run start\n```\n\n## 三、填写内容\n\n在管理后台依次添加 **分类 → 网站 → 广告**，首页即可按分类自动分区展示。\n\n- 支持拖拽排序，模块位置随心调整\n- 支持 Markdown 详情介绍，排版更自由\n- 支持「全站统一排序」与「单条独立排序」\n- 支持广告定时上线、过期自动下线\n\n## 小结\n\n搭建导航站不难，难的是持续维护。建议每周花十分钟清理失效链接，保证每个入口都可用。\n\n更多用法见 [项目文档](https://example.com/docs)。",
+      "links": [
+        { "label": "MDN Web 文档", "url": "https://developer.mozilla.org/zh-CN/" },
+        { "label": "GitHub", "url": "https://github.com/" }
+      ],
+      "tags": ["建站", "教程", "导航站", "新手入门"],
+      "order": 1,
+      "enabled": true,
+      "views": 1286,
+      "clicks": 96,
+      "likes": 42
+    },
+    {
+      "name": "2026 年值得反复回味的 8 部科幻电影",
+      "category": "影视推荐",
+      "subcategory": "片单",
+      "cover": "https://picsum.photos/seed/navhub-scifi/800/500",
+      "author": "影迷老张",
+      "source": "光影手记",
+      "publishDate": "2026-11-25",
+      "description": "从经典到冷门，这份片单兼顾硬核设定与人文思考。每一部都值得在安静的夜晚重新看一遍。",
+      "details": "## 写在前面\n\n科幻片的魅力，在于用想象映照现实。这份片单不分排名，按观看心境推荐。\n\n| 片名 | 年份 | 关键词 |\n| --- | --- | --- |\n| 银翼杀手 2049 | 2017 | 存在、记忆 |\n| 降临 | 2016 | 语言、时间 |\n| 星际穿越 | 2014 | 亲情、维度 |\n| 月球 | 2009 | 孤独、自我 |\n\n## 为什么推荐它们\n\n- **《银翼杀手 2049》**：视觉与哲思的平衡，每一帧都能当壁纸。\n- **《降临》**：把语言学拍成了最温柔的时间旅行。\n- **《月球》**：一个人、一个克隆体，就能讲完整个故事。\n\n> 好的科幻不预测未来，它只是让我们重新理解当下。\n\n## 观看建议\n\n建议关掉弹幕、留出完整时间，让叙事慢慢展开。如果看完想交流，欢迎在评论区聊聊你心中的那一部。\n\n更多资料可查 [豆瓣电影](https://movie.douban.com/)。",
+      "links": [
+        { "label": "豆瓣电影", "url": "https://movie.douban.com/" },
+        { "label": "IMDb", "url": "https://www.imdb.com/" }
+      ],
+      "tags": ["科幻", "电影", "片单", "推荐"],
+      "order": 2,
+      "enabled": true,
+      "views": 892,
+      "clicks": 71,
+      "likes": 35
+    },
+    {
+      "name": "这 10 款 App 让手机效率翻倍",
+      "category": "效率工具",
+      "subcategory": "应用推荐",
+      "cover": "https://picsum.photos/seed/navhub-tools/800/500",
+      "author": "小鹿",
+      "source": "效率实验室",
+      "publishDate": "2026-11-20",
+      "description": "工具不在多，而在于真正融入日常。精选 10 款长期在用的效率 App，覆盖笔记、待办、自动化与专注场景。",
+      "details": "## 筛选标准\n\n我只留下满足三个条件的工具：**打开频率高**、**学习成本低**、**长期不折腾**。\n\n## 工具清单\n\n1. **笔记类** —— 支持双链与 Markdown，本地优先\n2. **待办类** —— 自然语言输入，随手就能记\n3. **自动化** —— 把重复操作交给快捷指令\n4. **专注类** —— 白噪声 + 番茄钟，进入状态更快\n\n> 工具是手段，不是目的。别把整理工具本身当成一天的工作。\n\n## 一个实用组合\n\n- 灵感先丢进**收件箱**，不分类\n- 每周固定时间整理一次，再分到具体项目\n- 完成后及时归档，保持清单干净\n\n## 结语\n\n如果你只装一个，建议从待办类开始——它带来的改变最直接。",
+      "links": [
+        { "label": "少数派", "url": "https://sspai.com/" },
+        { "label": "App Store", "url": "https://apps.apple.com/cn/" }
+      ],
+      "tags": ["效率", "App", "工具", "手机"],
+      "order": 3,
+      "enabled": true,
+      "views": 654,
+      "clicks": 52,
+      "likes": 28
+    },
+    {
+      "name": "为什么我放弃了复杂的工作流",
+      "category": "技术随笔",
+      "subcategory": "",
+      "cover": "https://picsum.photos/seed/navhub-minimal/800/500",
+      "author": "阿哲",
+      "source": "个人博客",
+      "publishDate": "2026-11-12",
+      "description": "折腾了三年自动化工具之后，我决定把工作流砍到最简单。这篇文章记录我的取舍与反思。",
+      "details": "## 曾经的系统\n\n我有过一套极其精密的流程：标签、管道、看板、自动归档，光配置就花了两个周末。\n\n结果呢？**我成了这套系统的维护员。**\n\n## 转折点\n\n某天我发现，真正产出的内容，几乎都来自随手记下的片段，而不是那套精心设计的看板。\n\n> 系统的价值，取决于它让你更少地想起它。\n\n## 现在的做法\n\n- 一个收件箱：想到什么就丢进去\n- 一个清单：只放今天要做的事\n- 一个归档：做完就扔进去，不再二次整理\n\n## 写在最后\n\n简单不是偷懒，而是把复杂的部分提前想清楚。如果你也在折腾工具，不妨偶尔停下来问问自己：我到底在服务工作，还是在服务工具？",
+      "links": [
+        { "label": "GitHub", "url": "https://github.com/" }
+      ],
+      "tags": ["随笔", "工作流", "极简", "反思"],
+      "order": 4,
+      "enabled": true,
+      "views": 431,
+      "clicks": 23,
+      "likes": 19
+    },
+    {
+      "name": "新手必收藏的免费设计资源清单",
+      "category": "资源分享",
+      "subcategory": "设计素材",
+      "cover": "https://picsum.photos/seed/navhub-design/800/500",
+      "author": "小满",
+      "source": "设计小小铺",
+      "publishDate": "2026-11-05",
+      "description": "整理了一批长期可用、授权清晰的免费设计资源，涵盖图片、图标、字体与配色工具，做图不求人。",
+      "details": "## 免费可商用图片\n\n- **Unsplash** —— 高质量摄影图，授权友好\n- **Pexels** —— 视频与图片都有，搜索体验好\n\n## 图标与插画\n\n- **Iconfont** —— 国内访问快，图标量大\n- **Lucide** —— 线性图标，风格统一\n\n## 配色与字体\n\n> 配色别贪多，一个主色 + 一个强调色就够用。\n\n- 配色工具：在线生成并导出色板\n- 中文字体：注意商用授权范围\n\n## 使用提醒\n\n下载前务必确认**授权范围**，尤其是用于商业项目时。这份清单会持续更新，欢迎收藏本页。",
+      "links": [
+        { "label": "Unsplash", "url": "https://unsplash.com/" },
+        { "label": "Iconfont", "url": "https://www.iconfont.cn/" },
+        { "label": "Can I use", "url": "https://caniuse.com/" }
+      ],
+      "tags": ["设计", "资源", "免费", "素材"],
+      "useGlobalSections": false,
+      "sectionOrder": ["hero", "details", "links", "actions", "related", "comments", "stats"],
+      "hiddenSections": ["stats"],
+      "order": 5,
+      "enabled": true,
+      "views": 1180,
+      "clicks": 134,
+      "likes": 67
+    }
+  ]
+}

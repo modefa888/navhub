@@ -56,6 +56,7 @@ export const FIELD_LABELS = {
     details: '详情介绍',
     platform: '平台',
     downloadUrl: '下载地址',
+    netdiskLinks: '网盘链接',
     version: '版本',
     size: '大小',
     tags: '标签',

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import Site from '../../models/sites/Site.js';
+import Layout from '../../models/system/Layout.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { auditHint } from '../../middleware/audit.js';
 import { fetchSiteMeta } from '../../utils/meta.js';
@@ -32,6 +33,43 @@ function cleanTags(tags) {
   return out;
 }
 
+// 详情页模块顺序:只接受已知模块,去重并补齐缺失项
+const DETAIL_SECTIONS = ['hero', 'details', 'shot', 'stats', 'actions', 'related', 'comments'];
+function cleanSectionOrder(value) {
+  const valid = new Set(DETAIL_SECTIONS);
+  const out = [];
+  (Array.isArray(value) ? value : []).forEach((key) => {
+    if (valid.has(key) && !out.includes(key)) out.push(key);
+  });
+  DETAIL_SECTIONS.forEach((key) => { if (!out.includes(key)) out.push(key); });
+  return out;
+}
+// 隐藏模块:只接受已知 key,去重
+function cleanHiddenSections(value) {
+  const valid = new Set(DETAIL_SECTIONS);
+  const out = [];
+  (Array.isArray(value) ? value : []).forEach((key) => {
+    const k = String(key || '').trim().slice(0, 40);
+    if (valid.has(k) && !out.includes(k)) out.push(k);
+  });
+  return out;
+}
+// 全站统一顺序与隐藏模块存于 Layout(key=site-detail);旧数据没有时按默认补齐
+const SITE_SECTION_LAYOUT_KEY = 'site-detail';
+function withSiteSections(doc, globalOrder, globalHidden) {
+  const custom = cleanSectionOrder(doc.sectionOrder);
+  const customHidden = cleanHiddenSections(doc.hiddenSections);
+  const useGlobal = doc.useGlobalSections !== false;
+  return {
+    ...doc,
+    useGlobalSections: useGlobal,
+    customSectionOrder: custom,
+    customHiddenSections: customHidden,
+    hiddenSections: useGlobal ? globalHidden : customHidden,
+    sectionOrder: useGlobal ? globalOrder : custom,
+  };
+}
+
 // 网站列表(公开,缓存):支持关键词搜索与分类过滤,关键词同时匹配标签
 router.get('/', async (req, res) => {
   const { q, categoryId } = req.query;
@@ -45,7 +83,13 @@ router.get('/', async (req, res) => {
     const re = new RegExp(kw, 'i');
     filter.$or = [{ name: re }, { description: re }, { url: re }, { tags: re }];
   }
-  const sites = await Site.find(filter).sort({ order: 1, createdAt: 1 }).populate('category', 'name icon');
+  const [docs, layoutDoc] = await Promise.all([
+    Site.find(filter).sort({ order: 1, createdAt: 1 }).populate('category', 'name icon').lean(),
+    Layout.findOne({ key: SITE_SECTION_LAYOUT_KEY }).lean(),
+  ]);
+  const globalOrder = cleanSectionOrder(layoutDoc?.sections);
+  const globalHidden = cleanHiddenSections(layoutDoc?.hiddenSections);
+  const sites = docs.map((doc) => withSiteSections(doc, globalOrder, globalHidden));
   cacheSet(cacheKey, sites);
   res.json(sites);
 });
@@ -176,7 +220,7 @@ router.delete('/:id/like', async (req, res) => {
 
 // 新建网站
 router.post('/', requireAuth, async (req, res) => {
-  const { name, url, description, details, icon, tags, screenshot, needVerify, categoryId, subcategory } = req.body || {};
+  const { name, url, description, details, icon, tags, screenshot, needVerify, categoryId, subcategory, sectionOrder, hiddenSections, useGlobalSections } = req.body || {};
   if (!name?.trim() || !url?.trim() || !categoryId) {
     return res.status(400).json({ message: '名称、链接和分类为必填项' });
   }
@@ -193,6 +237,9 @@ router.post('/', requireAuth, async (req, res) => {
     needVerify: needVerify === true,
     category: categoryId,
     subcategory: String(subcategory || '').replace(/\s+/g, ' ').trim().slice(0, 30),
+    sectionOrder: cleanSectionOrder(sectionOrder),
+    hiddenSections: cleanHiddenSections(hiddenSections),
+    useGlobalSections: useGlobalSections !== false,
     order: max + 1,
   });
   cacheClear('sites:');
@@ -211,7 +258,7 @@ router.put('/reorder', requireAuth, async (req, res) => {
 
 // 更新网站
 router.put('/:id', requireAuth, async (req, res) => {
-  const { name, url, description, details, icon, tags, screenshot, needVerify, categoryId, subcategory } = req.body || {};
+  const { name, url, description, details, icon, tags, screenshot, needVerify, categoryId, subcategory, sectionOrder, hiddenSections, useGlobalSections } = req.body || {};
   const site = await Site.findByIdAndUpdate(
     req.params.id,
     {
@@ -227,6 +274,9 @@ router.put('/:id', requireAuth, async (req, res) => {
       ...(subcategory !== undefined && {
         subcategory: String(subcategory || '').replace(/\s+/g, ' ').trim().slice(0, 30),
       }),
+      ...(sectionOrder !== undefined && { sectionOrder: cleanSectionOrder(sectionOrder) }),
+      ...(hiddenSections !== undefined && { hiddenSections: cleanHiddenSections(hiddenSections) }),
+      ...(useGlobalSections !== undefined && { useGlobalSections: useGlobalSections !== false }),
     },
     { new: true, runValidators: true }
   );

@@ -1,0 +1,164 @@
+NavHub 前后端源码结构（模块化后）
+路径相对于项目根目录 navhub/
+说明：仅列出源码与配置结构，不包含 node_modules / .git / web/dist 构建产物；server/uploads/ 为运行时上传目录。
+
+navhub/
+├── server/                              # 后端服务
+│   ├── index.js                         # 启动入口：连库、初始化管理员、监听端口、进程兜底
+│   ├── app.js                           # Express 应用装配：中间件 / 路由 / 静态资源 / SPA 回退
+│   ├── config/
+│   │   ├── db.js                        # MongoDB 连接（原 server/db.js）
+│   │   └── paths.js                     # 统一路径：serverDir / uploadsDir / distDir
+│   ├── services/
+│   │   └── adminBootstrap.js            # 初始管理员账号创建逻辑
+│   ├── routes/
+│   │   ├── index.js                     # 统一路由表，挂载路径与拆分前一致
+│   │   ├── sites/                       # 网站 / 网站分类 / 网站二级分类
+│   │   │   ├── sites.js                 # /api/sites 网站 CRUD、访问统计、收藏等
+│   │   │   ├── categories.js            # /api/categories 网站一级分类 CRUD 与排序
+│   │   │   └── subcategories.js         # /api/subcategories 网站二级分类 CRUD
+│   │   ├── ads/                         # 广告位与广告内容
+│   │   │   └── ads.js                   # /api/ads 广告 CRUD、点击统计、排序
+│   │   ├── apps/                        # APP / APP 分类 / APP 二级分类
+│   │   │   ├── apps.js                  # /api/apps APP CRUD、view/click/like、筛选排序
+│   │   │   ├── appCategories.js         # /api/app-categories APP 一级分类 CRUD 与排序
+│   │   │   └── appSubcategories.js      # /api/app-subcategories APP 二级分类 CRUD
+│   │   ├── media/                       # 影视分享 / 影视分类 / 影视二级分类
+│   │   │   ├── media.js                 # /api/media 影视 CRUD、view/play/like、上下架、视频接口一键解析
+│   │   │   ├── mediaCategories.js       # /api/media-categories 影视一级分类 CRUD 与排序
+│   │   │   └── mediaSubcategories.js    # /api/media-subcategories 影视二级分类 CRUD
+│   │   ├── articles/                    # 文章 / 文章分类 / 文章二级分类
+│   │   │   ├── articles.js              # /api/articles 文章 CRUD、view/click/like、上下架、全站排序生效
+│   │   │   ├── articleCategories.js     # /api/article-categories 文章一级分类 CRUD 与排序
+│   │   │   └── articleSubcategories.js  # /api/article-subcategories 文章二级分类 CRUD
+│   │   ├── comments/                    # 公共评论区与配置
+│   │   │   ├── comments.js              # /api/comments site/app/media/article 评论、回复、审核
+│   │   │   ├── captcha.js               # /api/captcha 评论验证码
+│   │   │   └── commentSettings.js       # /api/comment-settings 评论开关配置
+│   │   └── system/                      # 认证、导入导出、布局、日志、统计
+│   │       ├── auth.js                  # /api/auth 登录、令牌、账号信息
+│   │       ├── import.js                # /api/import 书签导入、JSON 备份导入导出
+│   │       ├── layout.js                # /api/layout 首页区块顺序配置
+│   │       ├── oplogs.js                # /api/oplogs 操作审计日志
+│   │       └── wapStats.js              # /api/wap-stats WAP 埋点统计
+│   ├── models/
+│   │   ├── sites/
+│   │   │   ├── Site.js                  # 网站数据模型
+│   │   │   ├── Category.js              # 网站一级分类模型
+│   │   │   └── Subcategory.js           # 网站二级分类模型
+│   │   ├── ads/
+│   │   │   └── Ad.js                    # 广告数据模型
+│   │   ├── apps/
+│   │   │   ├── App.js                   # APP 数据模型
+│   │   │   ├── AppCategory.js           # APP 一级分类模型
+│   │   │   └── AppSubcategory.js        # APP 二级分类模型
+│   │   ├── media/
+│   │   │   ├── Media.js                 # 影视分享数据模型
+│   │   │   ├── MediaCategory.js         # 影视一级分类模型
+│   │   │   └── MediaSubcategory.js      # 影视二级分类模型
+│   │   ├── articles/
+│   │   │   ├── Article.js               # 文章数据模型（标题/作者/来源/封面/Markdown 正文/参考链接）
+│   │   │   ├── ArticleCategory.js       # 文章一级分类模型
+│   │   │   └── ArticleSubcategory.js    # 文章二级分类模型
+│   │   ├── comments/
+│   │   │   ├── Comment.js               # 公共评论模型（site/app/media/article）
+│   │   │   └── CommentSettings.js       # 评论全局配置模型
+│   │   └── system/
+│   │       ├── User.js                  # 管理员用户模型
+│   │       ├── Layout.js                # 首页布局配置模型
+│   │       ├── OpLog.js                 # 操作日志模型
+│   │       └── WapStat.js               # WAP 埋点模型
+│   ├── middleware/
+│   │   ├── auth.js                      # 管理员认证 / 可选认证中间件
+│   │   └── audit.js                     # 操作审计与忽略规则
+│   ├── utils/
+│   │   ├── cache.js                     # 缓存与 cacheClear
+│   │   ├── meta.js                      # 元数据 / 页面标题等辅助
+│   │   ├── clientInfo.js                # 客户端信息解析
+│   │   ├── auditDiff.js                 # 审计变更差异计算
+│   │   ├── wapTrack.js                  # WAP 埋点写入辅助
+│   │   └── vodParser.js                 # 视频 CMS 详情接口 URL 校验与字段规范化
+│   └── uploads/                         # 运行时上传图片目录（非源码）
+│
+├── web/                                 # 前端
+│   ├── index.html                       # Vite HTML 入口
+│   ├── vite.config.js                   # Vite 构建与开发代理配置
+│   ├── package.json                     # 前端依赖与脚本
+│   ├── package-lock.json                # 前端依赖锁文件
+│   └── src/
+│       ├── main.js                      # Vue 应用入口
+│       ├── App.vue                      # 应用外壳：路由分发、全局加载状态
+│       ├── api.js                       # 统一 API 请求封装
+│       ├── store.js                     # 全局状态：网站/APP/影视/文章数据、收藏、布局、筛选
+│       ├── styles.css                   # 全局样式与通用 UI 类
+│       ├── pages/                       # 页面级组件
+│       │   ├── HomePage.vue             # 首页：顶栏 / 侧栏 / 内容区块 / 页脚组合
+│       │   ├── SiteDetailPage.vue       # 网站详情页
+│       │   ├── AppDetailPage.vue        # APP 详情页
+│       │   ├── MediaDetailPage.vue      # 影视分享详情页
+│       │   ├── ArticleDetailPage.vue    # 文章详情页（动态模块排序/隐藏、Markdown 正文、目录、评论）
+│       │   ├── CategoryDetailPage.vue   # 分类详情页（网站/APP/影视/文章共用，支持二级筛选与搜索）
+│       │   └── SettingsPage.vue         # 设置页（管理入口）
+│       ├── components/
+│       │   ├── layout/                  # 布局类组件
+│       │   │   ├── TopBar.vue           # 顶部搜索与操作栏
+│       │   │   ├── MobileChips.vue      # 移动端分类 chips
+│       │   │   ├── Sidebar.vue          # 桌面端分类侧栏与排序
+│       │   │   └── FooterBar.vue        # 页脚
+│       │   ├── common/                  # 通用基础组件
+│       │   │   ├── SearchBar.vue        # 搜索框
+│       │   │   ├── SelectMenu.vue       # 下拉选择菜单
+│       │   │   ├── TagInput.vue         # 标签输入
+│       │   │   ├── DetailSkeleton.vue   # 详情页骨架屏
+│       │   │   ├── HomeSkeleton.vue     # 首页骨架屏
+│       │   │   └── ErrorState.vue       # 错误 / 空状态
+│       │   ├── ads/                     # 广告组件
+│       │   │   ├── AdZone.vue           # 广告位容器
+│       │   │   ├── AdCard.vue           # 普通广告卡片
+│       │   │   ├── AdAppCard.vue        # APP 形态广告卡片
+│       │   │   └── AdHtmlBox.vue        # HTML 自定义广告
+│       │   ├── sites/                   # 网站展示组件
+│       │   │   ├── SiteCard.vue         # 网站卡片
+│       │   │   ├── CategorySection.vue  # 网站分类区块
+│       │   │   ├── FavoritesSection.vue # 我的收藏区块
+│       │   │   └── TopSites.vue         # 常用网站区块
+│       │   ├── apps/                    # APP 展示组件
+│       │   │   ├── AppCard.vue          # APP 卡片
+│       │   │   └── AppSection.vue       # APP 分类区块
+│       │   ├── media/                   # 影视分享展示组件
+│       │   │   ├── MediaCard.vue        # 影视卡片
+│       │   │   ├── MediaSection.vue     # 影视分类区块
+│       │   │   └── MediaPlayer.vue      # 详情页内置播放器(HLS/mp4、选集、倍速、全屏)
+│       │   │                             # 影视链接三类:links 分享 / playLinks 页内播放 / netdiskLinks 网盘(含提取码)
+│       │   ├── articles/                # 文章展示组件
+│       │   │   ├── ArticleCard.vue      # 文章卡片
+│       │   │   └── ArticleSection.vue   # 文章分类区块
+│       │   ├── comments/
+│       │   │   └── CommentSection.vue   # 公共评论区（site/app/media/article）
+│       │   └── admin/                   # 管理后台组件
+│       │       ├── AdminPanel.vue       # 管理面板主组件（含文章分类管理）
+│       │       ├── MediaAdmin.vue       # 影视条目管理：增删改、上下架、搜索筛选
+│       │       └── ArticleAdmin.vue     # 文章条目管理：增删改、搜索筛选、全站排序、Markdown 编辑器
+│       ├── composables/
+│       │   ├── useAdClose.js            # 广告关闭状态逻辑
+│       │   └── useCategoryJump.js       # 分类跳转与滚动高亮协同逻辑
+│       └── utils/
+│           ├── adSlot.js                # 广告位插入逻辑
+│           ├── categoryRoute.js         # 分类详情页路由生成/解析（四类共用）
+│           ├── tagcolor.js              # 标签颜色计算
+│           └── chinaMap.js              # 中国地图相关辅助数据/逻辑
+│
+├── scripts/                             # 后端数据处理与演示数据脚本
+│   ├── seed.js                          # 初始化网站分类与示例网站
+│   ├── seed-ads.js                      # 初始化广告示例数据
+│   ├── seed-apps.js                     # 初始化 APP 示例数据
+│   ├── seed-game-apps.js                # 初始化游戏类 APP 数据
+│   ├── seed-subcats.js                  # 初始化网站二级分类
+│   ├── seed-media.js                    # 初始化影视分类与影视示例数据
+│   └── migrate-app-cats.js              # APP 分类数据迁移辅助
+├── seed-real.mjs                        # 真实示例数据导入脚本
+├── package.json                         # 根项目依赖与启动脚本（前后端统一入口）
+├── package-lock.json                    # 根依赖锁文件
+├── .env.example                         # 环境变量示例（不含真实密钥）
+├── README.md                            # 项目说明与启动文档
+└── ads.yaml / settings.yaml / after-login.yaml  # 本地自动化 / 示例配置文件

@@ -6,13 +6,28 @@ import { cacheGet, cacheSet, cacheClear } from '../../utils/cache.js';
 
 const router = Router();
 
-// 公开广告列表(缓存):仅返回已上线的,按排序号排列
+// 清洗定时上下线时间:空值/非法日期统一为 null
+function normalizeTime(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+// 某条广告此刻是否处于投放时间段内(过期自动下线不依赖缓存刷新)
+function inTimeWindow(ad, now) {
+  if (ad.startAt && new Date(ad.startAt).getTime() > now) return false;
+  if (ad.endAt && new Date(ad.endAt).getTime() <= now) return false;
+  return true;
+}
+
+// 公开广告列表(缓存基础数据 + 实时时间过滤):仅返回已上线且在投放时间段内的
 router.get('/', async (_req, res) => {
-  const cached = cacheGet('ads:public');
-  if (cached) return res.json(cached);
-  const ads = await Ad.find({ enabled: true }).sort({ order: 1, createdAt: 1 }).lean();
-  cacheSet('ads:public', ads);
-  res.json(ads);
+  let ads = cacheGet('ads:public');
+  if (!ads) {
+    ads = await Ad.find({ enabled: true }).sort({ order: 1, createdAt: 1 }).lean();
+    cacheSet('ads:public', ads);
+  }
+  const now = Date.now();
+  res.json(ads.filter((ad) => inTimeWindow(ad, now)));
 });
 
 // 管理列表(含停用项)
@@ -23,8 +38,11 @@ router.get('/all', requireAuth, async (_req, res) => {
 
 // 新建广告
 router.post('/', requireAuth, async (req, res) => {
-  const { name, type, position, afterCategory, appCategory, title, description, imageUrl, linkUrl, html, enabled, closable, heat, imageOnly } = req.body || {};
+  const { name, type, position, afterCategory, appCategory, scope, title, icon, description, imageUrl, linkUrl, html, enabled, closable, heat, rating, width, height, cardStyle, imageOnly, startAt, endAt } = req.body || {};
   if (!name || !name.trim()) return res.status(400).json({ message: '广告名称不能为空' });
+  const startTime = normalizeTime(startAt);
+  const endTime = normalizeTime(endAt);
+  if (startTime && endTime && endTime <= startTime) return res.status(400).json({ message: '下线时间必须晚于上线时间' });
   const max = (await Ad.findOne().sort({ order: -1 }))?.order ?? -1;
   const ad = await Ad.create({
     name: name.trim(),
@@ -32,14 +50,22 @@ router.post('/', requireAuth, async (req, res) => {
     position: position || 'banner',
     afterCategory: afterCategory || null,
     appCategory: String(appCategory || '').trim().slice(0, 30),
+    scope: scope === 'category' ? 'category' : scope === 'shared' ? 'shared' : 'home',
     title: title || '',
+    icon: String(icon || '📢').trim().slice(0, 8) || '📢',
     description: description || '',
     imageUrl: imageUrl || '',
     linkUrl: linkUrl || '',
     html: html || '',
     enabled: enabled !== false,
+    startAt: startTime,
+    endAt: endTime,
     closable: closable === true,
     heat: Number(heat) || 0,
+    rating: Number(rating) || 0,
+    width: Math.max(0, Math.min(2000, Number(width) || 0)),
+    height: Math.max(0, Math.min(2000, Number(height) || 0)),
+    cardStyle: ['site', 'app', 'media', 'article'].includes(cardStyle) ? cardStyle : 'auto',
     imageOnly: imageOnly === true,
     order: max + 1,
   });
@@ -58,7 +84,14 @@ router.put('/reorder', requireAuth, async (req, res) => {
 
 // 更新广告(仅覆盖提交的字段)
 router.put('/:id', requireAuth, async (req, res) => {
-  const { name, type, position, afterCategory, appCategory, title, description, imageUrl, linkUrl, html, enabled, closable, heat, imageOnly } = req.body || {};
+  const { name, type, position, afterCategory, appCategory, scope, title, icon, description, imageUrl, linkUrl, html, enabled, closable, heat, rating, width, height, cardStyle, imageOnly, startAt, endAt } = req.body || {};
+  // 校验时间段:有明确提交时按提交值算,否则沿用库中现有值
+  if (startAt !== undefined || endAt !== undefined) {
+    const current = startAt !== undefined && endAt !== undefined ? null : await Ad.findById(req.params.id).lean();
+    const startTime = startAt !== undefined ? normalizeTime(startAt) : (current?.startAt ? new Date(current.startAt) : null);
+    const endTime = endAt !== undefined ? normalizeTime(endAt) : (current?.endAt ? new Date(current.endAt) : null);
+    if (startTime && endTime && endTime <= startTime) return res.status(400).json({ message: '下线时间必须晚于上线时间' });
+  }
   const ad = await Ad.findByIdAndUpdate(
     req.params.id,
     {
@@ -67,14 +100,22 @@ router.put('/:id', requireAuth, async (req, res) => {
       ...(position && { position }),
       ...(afterCategory !== undefined && { afterCategory: afterCategory || null }),
       ...(appCategory !== undefined && { appCategory: String(appCategory || '').trim().slice(0, 30) }),
+      ...(scope !== undefined && { scope: scope === 'category' ? 'category' : scope === 'shared' ? 'shared' : 'home' }),
       ...(title !== undefined && { title }),
+      ...(icon !== undefined && { icon: String(icon || '📢').trim().slice(0, 8) || '📢' }),
       ...(description !== undefined && { description }),
       ...(imageUrl !== undefined && { imageUrl }),
       ...(linkUrl !== undefined && { linkUrl }),
       ...(html !== undefined && { html }),
       ...(enabled !== undefined && { enabled }),
+      ...(startAt !== undefined && { startAt: normalizeTime(startAt) }),
+      ...(endAt !== undefined && { endAt: normalizeTime(endAt) }),
       ...(closable !== undefined && { closable }),
       ...(heat !== undefined && { heat: Number(heat) || 0 }),
+      ...(rating !== undefined && { rating: Number(rating) || 0 }),
+      ...(width !== undefined && { width: Math.max(0, Math.min(2000, Number(width) || 0)) }),
+      ...(height !== undefined && { height: Math.max(0, Math.min(2000, Number(height) || 0)) }),
+      ...(cardStyle !== undefined && { cardStyle: ['site', 'app', 'media', 'article'].includes(cardStyle) ? cardStyle : 'auto' }),
       ...(imageOnly !== undefined && { imageOnly }),
     },
     { new: true, runValidators: true }

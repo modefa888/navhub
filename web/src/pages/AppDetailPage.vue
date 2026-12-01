@@ -3,6 +3,7 @@ import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { store, navigate, showToast, isLiked, toggleLikeLocal } from '../store.js';
 import { api } from '../api.js';
 import { tagColor } from '../utils/tagcolor.js';
+import { categoryPath } from '../utils/categoryRoute.js';
 import { marked } from 'marked';
 import AppCard from '../components/apps/AppCard.vue';
 import CommentSection from '../components/comments/CommentSection.vue';
@@ -12,6 +13,9 @@ const props = defineProps({ app: { type: Object, required: true } });
 
 const shotList = computed(() => (props.app.screenshots || []).filter(Boolean));
 const shotCount = computed(() => shotList.value.length);
+const netdiskLinks = computed(() => (props.app.netdiskLinks || []).filter((l) => l?.url));
+const brokenShots = ref({});   // 加载失败的图片不再显示破图占位
+const markShotBroken = (src) => { if (src) brokenShots.value[src] = true; };
 const detailsHtml = computed(() => (props.app.details ? marked.parse(props.app.details) : ''));
 const iconOk = ref(null);
 const viewerIdx = ref(-1);   // 大图查看器:>=0 表示打开
@@ -24,6 +28,15 @@ const clickCount = ref(props.app.clicks || 0);
 const heat = computed(
   () => (viewCount.value || 0) + (clickCount.value || 0) * 2 + (likeCount.value || 0) * 5
 );
+// 全站热度排名(与网站详情页同口径:并列取先收录者)
+const rank = computed(() => {
+  const sorted = [...store.apps]
+    .map((a) => ({ id: a._id, h: (a.views || 0) + (a.clicks || 0) * 2 + (a.likes || 0) * 5 }))
+    .filter((x) => x.h > 0)
+    .sort((a, b) => b.h - a.h);
+  const idx = sorted.findIndex((x) => x.id === props.app._id);
+  return idx === -1 ? 0 : idx + 1;
+});
 const createdAt = computed(() => {
   const t = props.app.createdAt;
   if (!t) return '';
@@ -38,60 +51,102 @@ const PLATFORM = {
   both: { label: 'Android / iOS', icon: '📱' },
 };
 const platform = computed(() => PLATFORM[props.app.platform] || PLATFORM.android);
-// 面包屑里的二级分类(一级「APP 推荐」已作为固定前缀,避免重复)
-const catPath = computed(() => {
-  const c = props.app.category && props.app.category !== 'APP 推荐' ? props.app.category : '';
-  return [c, props.app.subcategory || ''].filter(Boolean);
+// 详情页模块顺序:后台拖拽保存的 sectionOrder,兼容旧数据并按默认相对位置补齐新模块
+const DETAIL_SECTIONS = ['hero', 'details', 'netdisk', 'shots', 'stats', 'actions', 'related', 'comments'];
+const orderedSections = computed(() => {
+  const valid = new Set(DETAIL_SECTIONS);
+  const out = [];
+  (Array.isArray(props.app.sectionOrder) ? props.app.sectionOrder : []).forEach((key) => {
+    if (valid.has(key) && !out.includes(key)) out.push(key);
+  });
+  DETAIL_SECTIONS.forEach((key, idx) => {
+    if (out.includes(key)) return;
+    let at = -1;
+    for (let i = idx - 1; i >= 0; i -= 1) {
+      const found = out.indexOf(DETAIL_SECTIONS[i]);
+      if (found >= 0) { at = found + 1; break; }
+    }
+    if (at < 0) at = Math.min(idx, out.length);
+    out.splice(at, 0, key);
+  });
+  return out;
 });
+// 后台设置的隐藏模块:统一/独立模式由接口返回生效的 hiddenSections
+const hiddenSections = computed(() => new Set(
+  (Array.isArray(props.app.hiddenSections) ? props.app.hiddenSections : [])
+    .filter((key) => DETAIL_SECTIONS.includes(key))
+));
+const visibleSections = computed(() => orderedSections.value.filter((key) => !hiddenSections.value.has(key)));
+// 详情页广告只渲染一次:优先放在相关推荐前;相关推荐被隐藏时放在最后一个可见模块
+const adAnchor = computed(() =>
+  visibleSections.value.includes('related')
+    ? 'related'
+    : visibleSections.value[visibleSections.value.length - 1]
+);
 
-/* ===== 轮播:三份克隆实现无限循环,居中放大 + 两侧预览 ===== */
+// 网盘卡片:按名称/地址识别服务商,显示不同图标与主题色
+const NETDISK_PROVIDERS = [
+  { test: /百度|baidu/i, name: '百度网盘', icon: '百', c1: '#60a5fa', c2: '#2563eb' },
+  { test: /阿里|aliyun|alipan/i, name: '阿里云盘', icon: '阿', c1: '#38bdf8', c2: '#0284c7' },
+  { test: /夸克|quark/i, name: '夸克网盘', icon: '夸', c1: '#a78bfa', c2: '#6d28d9' },
+  { test: /迅雷|xunlei/i, name: '迅雷网盘', icon: '迅', c1: '#7dd3fc', c2: '#1d4ed8' },
+  { test: /天翼|cloud\.189|189/i, name: '天翼云盘', icon: '翼', c1: '#38bdf8', c2: '#0369a1' },
+  { test: /115/i, name: '115 网盘', icon: '115', c1: '#4ade80', c2: '#15803d' },
+  { test: /123/i, name: '123 云盘', icon: '123', c1: '#fb923c', c2: '#ea580c' },
+  { test: /pikpak/i, name: 'PikPak', icon: 'P', c1: '#c084fc', c2: '#7e22ce' },
+  { test: /Google|drive\.google/i, name: 'Google Drive', icon: 'G', c1: '#34d399', c2: '#2563eb' },
+  { test: /OneDrive/i, name: 'OneDrive', icon: 'O', c1: '#38bdf8', c2: '#0369a1' },
+  { test: /Dropbox/i, name: 'Dropbox', icon: 'D', c1: '#60a5fa', c2: '#1d4ed8' },
+];
+function netdiskMeta(link) {
+  const text = `${link?.label || ''} ${link?.url || ''}`;
+  return NETDISK_PROVIDERS.find((p) => p.test.test(text))
+    || { name: '网盘下载', icon: '盘', c1: '#fbbf24', c2: '#ea580c' };
+}
+
+/* ===== 轮播:游标单调前进 + 按需追加克隆,看完一轮继续同方向滚动 ===== */
 // 截图方向:竖屏窄一点,横屏(游戏/桌面端截图)更宽
 const isLandscape = computed(() => props.app.orientation === 'landscape');
 const SLIDE_W = computed(() => (isLandscape.value ? 340 : 214));
 const GAP = 16;
+const clones = ref(3);          // 克隆份数,随游标前进而追加,保证右侧始终有内容
+const cursor = ref(0);          // 当前居中卡片索引,单调前进,不倒带
+let autoTimer = null;
+
 const slides = computed(() => {
   const list = shotList.value;
-  return list.length ? [...list, ...list, ...list] : [];
+  if (!list.length) return [];
+  const out = [];
+  for (let c = 0; c < clones.value; c += 1) out.push(...list);
+  return out;
 });
-const pos = ref(0);            // 在 slides 中的下标
-const noAnim = ref(false);     // 循环跳回时临时关闭过渡
-const viewport = ref(null);
-const containerW = ref(0);
-let autoTimer = null;
-let ro = null;
-
-const realIdx = computed(() => (shotCount.value ? ((pos.value % shotCount.value) + shotCount.value) % shotCount.value : 0));
-const trackStyle = computed(() => {
-  const w = containerW.value || 0;
-  const offset = w / 2 - SLIDE_W.value / 2 - pos.value * (SLIDE_W.value + GAP);
-  return { transform: `translateX(${offset}px)` };
-});
-
-function measure() {
-  containerW.value = viewport.value?.clientWidth || 0;
-}
-function jumpTo(p) {
-  noAnim.value = true;
-  pos.value = p;
-  requestAnimationFrame(() => requestAnimationFrame(() => (noAnim.value = false)));
-}
-// 走到克隆区边界后,无动画跳回中间那一份,视觉上无限循环
-function onTrackEnd() {
+const realIdx = computed(() =>
+  shotCount.value ? ((cursor.value % shotCount.value) + shotCount.value) % shotCount.value : 0
+);
+// 用 CSS 百分比定位当前项到正中,不依赖容器宽度测量;
+// cursor 只增不减,transform 单调左移,不会出现滚回第一张的倒带
+const trackStyle = computed(() => ({
+  transform: `translateX(calc(50% - ${SLIDE_W.value / 2 + cursor.value * (SLIDE_W.value + GAP)}px))`,
+}));
+// 游标后面至少保留一份完整克隆,不够就追加(不删前面的,保证 cursor 索引有效)
+function ensureRoom() {
   const n = shotCount.value;
-  if (n <= 1) return;
-  if (pos.value >= 2 * n) jumpTo(pos.value - n);
-  else if (pos.value < n) jumpTo(pos.value + n);
+  if (!n) return;
+  while (cursor.value + n >= slides.value.length) clones.value += 1;
 }
 function go(step) {
-  if (shotCount.value <= 1) return;
-  pos.value += step;
+  const n = shotCount.value;
+  if (n <= 1) return;
+  const next = cursor.value + step;
+  if (next < 0) return;          // 开头不再往前退,避免索引越界
+  cursor.value = next;
+  ensureRoom();
 }
 function goTo(i) {
   const n = shotCount.value;
   if (!n) return;
-  // 先把目标换算到当前所在的中间组附近,避免长距离飞过
-  const base = pos.value - realIdx.value;
-  pos.value = base + i;
+  cursor.value = Math.max(0, cursor.value - realIdx.value + i);
+  ensureRoom();
 }
 function pauseAuto() {
   clearInterval(autoTimer);
@@ -125,8 +180,8 @@ function onDragEnd(e) {
 }
 function onSlideClick(i) {
   if (suppressClick.value) return;
-  if (i === pos.value) openViewer(realIdx.value);
-  else go(i > pos.value ? 1 : -1);
+  if (i === cursor.value) openViewer(realIdx.value);
+  else go(i > cursor.value ? 1 : -1);
 }
 
 /* ===== 大图查看 ===== */
@@ -158,15 +213,37 @@ function onKey(e) {
 function back() {
   navigate('/');
 }
+function goCategory(sub = '') {
+  if (props.app.category) navigate(categoryPath('app', props.app.category, sub));
+}
 
-function download() {
-  if (!props.app.downloadUrl) return showToast('暂未提供下载地址');
-  window.open(props.app.downloadUrl, '_blank', 'noopener');
+function trackResourceClick() {
   api.appClick(props.app._id).then((r) => {
     clickCount.value = r.clicks;
     const inStore = store.apps.find((a) => a._id === props.app._id);
     if (inStore) inStore.clicks = r.clicks;
   }).catch(() => {});
+}
+function download() {
+  if (!props.app.downloadUrl) return showToast('暂未提供下载地址');
+  window.open(props.app.downloadUrl, '_blank', 'noopener');
+  trackResourceClick();
+}
+function openNetdisk(link) {
+  if (!link?.url) return showToast('暂未提供该网盘链接');
+  window.open(link.url, '_blank', 'noopener');
+  trackResourceClick();
+}
+async function copyNetdisk(link) {
+  if (!link?.url) return showToast('暂未提供该网盘链接');
+  const text = link.code ? `${link.url} 提取码: ${link.code}` : link.url;
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(link.code ? '链接和提取码已复制' : '链接已复制');
+  } catch {
+    showToast(`请手动复制: ${text}`);
+  }
+  trackResourceClick();
 }
 
 // 点赞:本地去重,同一浏览器只计一次
@@ -224,22 +301,14 @@ const relatedTitle = computed(() => {
 });
 
 function resetCarousel() {
-  pos.value = shotCount.value ? shotCount.value : 0; // 对齐到中间那一份
-  nextTick(measure);
+  clones.value = 3;
+  cursor.value = shotCount.value || 0;   // 从第二份克隆开始,左侧留一组可回看
+  ensureRoom();
 }
 
 onMounted(() => {
   window.addEventListener('keydown', onKey);
-  window.addEventListener('resize', measure);
-  if (window.ResizeObserver) {
-    ro = new ResizeObserver(measure);
-    if (viewport.value) ro.observe(viewport.value);
-  }
-  nextTick(() => {
-    measure();
-    resetCarousel();
-    resumeAuto();
-  });
+  nextTick(() => { resetCarousel(); resumeAuto(); });
   api.appView(props.app._id)
     .then((r) => { viewCount.value = r.views; })
     .catch(() => {});
@@ -247,8 +316,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey);
-  window.removeEventListener('resize', measure);
-  ro?.disconnect();
   pauseAuto();
 });
 
@@ -281,13 +348,19 @@ watch(
       </button>
       <!-- 面包屑:APP 推荐 / 二级分类(效率、财务…) -->
       <span class="crumb">APP 推荐</span>
-      <template v-for="p in catPath" :key="p">
+      <template v-if="app.category">
         <span class="crumb-sep">/</span>
-        <span class="cat-chip sub">📁 {{ p }}</span>
+        <button class="crumb-pill" @click="goCategory()">📱 {{ app.category }}</button>
+      </template>
+      <template v-if="app.subcategory">
+        <span class="crumb-sep">/</span>
+        <button class="crumb-pill" @click="goCategory(app.subcategory)">📁 {{ app.subcategory }}</button>
       </template>
     </div>
 
-    <div class="hero">
+    <!-- 详情页模块:顺序由后台拖拽保存的 sectionOrder 决定 -->
+    <template v-for="section in visibleSections" :key="section">
+    <div v-if="section === 'hero'" class="hero">
       <span class="icon">
         <img
           v-if="app.icon && iconOk !== false" :src="app.icon" alt=""
@@ -320,7 +393,7 @@ watch(
     </div>
 
     <!-- Markdown 详情介绍 -->
-    <section v-if="detailsHtml" class="details-block">
+    <section v-if="section === 'details' && detailsHtml" class="details-block">
       <header class="sec-head">
         <h2>应用详情</h2>
         <span class="md-badge">Markdown</span>
@@ -328,8 +401,32 @@ watch(
       <div class="md-body" v-html="detailsHtml"></div>
     </section>
 
+    <!-- 网盘资源:一行一个卡片,按服务商区分图标,地址默认隐藏 -->
+    <section v-if="section === 'netdisk' && netdiskLinks.length" class="netdisk-block">
+      <header class="sec-head">
+        <h2>网盘资源</h2><span class="count">{{ netdiskLinks.length }} 个网盘</span>
+        <span class="sec-tip">点击卡片新窗口打开 · 复制按钮可复制完整链接</span>
+      </header>
+      <div class="netdisk-list">
+        <div v-for="(l, i) in netdiskLinks" :key="i" class="netdisk-row"
+          :style="{ '--dk-c1': netdiskMeta(l).c1, '--dk-c2': netdiskMeta(l).c2 }">
+          <button class="netdisk-open" @click="openNetdisk(l)">
+            <span class="dk-icon">{{ netdiskMeta(l).icon }}</span>
+            <span class="dk-body">
+              <b>{{ l.label || netdiskMeta(l).name }}</b>
+              <small>{{ netdiskMeta(l).name }} · 点击打开</small>
+            </span>
+            <span v-if="l.code" class="dk-code">提取码 {{ l.code }}</span>
+            <span class="dk-go">↗</span>
+          </button>
+          <button class="dk-copy" :title="l.code ? '复制网盘链接和提取码' : '复制网盘链接'"
+            @click="copyNetdisk(l)">📋 复制</button>
+        </div>
+      </div>
+    </section>
+
     <!-- 运行截图轮播 -->
-    <section v-if="shotCount" class="shots-block">
+    <section v-if="section === 'shots' && shotCount" class="shots-block">
       <header class="sec-head">
         <h2>运行截图</h2>
         <span class="count">{{ realIdx + 1 }} / {{ shotCount }}</span>
@@ -340,21 +437,20 @@ watch(
       </header>
 
       <div
-        ref="viewport" class="carousel"
+        class="carousel"
         @mouseenter="pauseAuto" @mouseleave="resumeAuto"
         @pointerdown="onDragStart" @pointerup="onDragEnd" @pointercancel="onDragEnd"
       >
-        <div
-          class="track" :class="{ 'no-anim': noAnim }" :style="trackStyle"
-          @transitionend.self="onTrackEnd"
-        >
+        <div class="track" :style="trackStyle">
           <figure
             v-for="(src, i) in slides" :key="i"
-            class="slide" :class="{ active: i === pos, landscape: isLandscape }"
+            class="slide" :class="{ active: i === cursor, landscape: isLandscape }"
             :style="{ width: SLIDE_W + 'px' }"
             @click="onSlideClick(i)"
           >
-            <img :src="src" :alt="`${app.name} 截图 ${(i % shotCount) + 1}`" loading="lazy" draggable="false" />
+            <img v-if="!brokenShots[src]" :src="src" :alt="`${app.name} 截图 ${(i % shotCount) + 1}`"
+              loading="lazy" draggable="false" @error="markShotBroken(src)" />
+            <span v-else class="shot-fb">🖼</span>
           </figure>
         </div>
       </div>
@@ -367,13 +463,13 @@ watch(
         />
       </div>
     </section>
-    <div v-else class="empty-shots">开发者还没有上传运行截图</div>
+    <div v-else-if="section === 'shots'" class="empty-shots">开发者还没有上传运行截图</div>
 
     <!-- 统计区:与网站详情页同一套口径 -->
-    <div class="stats">
+    <div v-if="section === 'stats'" class="stats">
       <div class="stat heat">
         <b>🔥 {{ heat }}</b>
-        <span>热度</span>
+        <span>热度<em v-if="rank">(全站第 {{ rank }})</em></span>
       </div>
       <div class="stat">
         <b>👁 {{ viewCount }}</b>
@@ -393,7 +489,7 @@ watch(
       </div>
     </div>
 
-    <div class="actions">
+    <div v-if="section === 'actions'" class="actions">
       <button class="btn primary" :disabled="!app.downloadUrl" @click="download">
         {{ app.downloadUrl ? '🚀 下载安装' : '暂无下载地址' }}
       </button>
@@ -403,24 +499,27 @@ watch(
       <button class="btn" @click="copyLink">📋 复制链接</button>
     </div>
 
-    <!-- 详情页广告位(后台「广告」里位置选「详情页」,与网站详情页共用) -->
-    <AdZone position="detail" keep-on-search />
+    <!-- 详情页广告位:每个页面只渲染一次,固定在相关推荐上方 -->
+    <AdZone v-if="section === adAnchor" position="detail" keep-on-search />
 
     <!-- 同类型 APP 推荐 -->
-    <section v-if="related.length" class="related">
+    <section v-if="section === 'related' && related.length" class="related">
       <h2>{{ relatedTitle }}</h2>
       <div class="grid">
         <AppCard v-for="a in related" :key="a._id" :app="a" />
       </div>
     </section>
 
-    <CommentSection target-type="app" :target-id="app._id" />
+    <CommentSection v-if="section === 'comments'" target-type="app" :target-id="app._id" />
+    </template>
 
     <!-- 大图查看器 -->
     <div v-if="viewerIdx >= 0" class="viewer" @click.self="closeViewer">
       <button class="v-close" title="关闭(Esc)" @click="closeViewer">✕</button>
       <button v-if="shotCount > 1" class="v-nav prev" title="上一张" @click.stop="stepViewer(-1)">‹</button>
-      <img class="v-img" :src="shotList[viewerIdx]" :alt="`${app.name} 截图`" />
+      <img v-if="!brokenShots[shotList[viewerIdx]]" class="v-img" :src="shotList[viewerIdx]"
+        :alt="`${app.name} 截图`" @error="markShotBroken(shotList[viewerIdx])" />
+      <span v-else class="v-fb">🖼 图片加载失败</span>
       <button v-if="shotCount > 1" class="v-nav next" title="下一张" @click.stop="stepViewer(1)">›</button>
       <span class="v-count">{{ viewerIdx + 1 }} / {{ shotCount }}</span>
     </div>
@@ -430,26 +529,16 @@ watch(
 </template>
 
 <style scoped>
-/* 详情页布局:宽屏时左右挂广告列(sticky),窄屏自动隐藏、内容居中 */
-.detail-wrap { display: flex; justify-content: center; gap: 20px; width: 100%; }
-.side-ad {
-  display: flex; align-items: flex-start; justify-content: center;
-  flex: 0 1 180px; max-width: 180px; min-width: 0; align-self: stretch;
-}
-.side-ad :deep(.ad-zone) {
-  position: sticky; top: 86px;
-  width: 100%; max-width: 180px;
-  display: flex; flex-direction: column; gap: 10px;
-}
+/* 详情页布局:与文章详情页一致 —— 整体居中,左右广告列 sticky 跟随,窄屏隐藏 */
+.detail-wrap { display: flex; gap: 16px; align-items: flex-start; max-width: 1280px; margin: 0 auto; padding: 18px 22px; width: 100%; }
+.app-detail { flex: 1; min-width: 0; }
+.side-ad { flex: 0 0 180px; position: sticky; top: 88px; }
+/* 竖幅广告最高不超过视口一半,超出裁剪不变形 */
+.side-ad :deep(.ad-img img) { max-height: 50vh; object-fit: cover; }
 @media (max-width: 900px) {
-  .detail-wrap { flex-wrap: wrap; gap: 12px; }
-  .app-detail { order: -1; flex: 1 1 100%; }
-  .side-ad { flex: 1 1 calc(50% - 6px); max-width: none; align-self: auto; }
-  .side-ad :deep(.ad-zone) { position: static; }
+  .side-ad { display: none; }
 }
-.app-detail {
-  width: 100%; max-width: 900px; margin: 0 auto; padding: 20px 22px 40px;
-}
+.app-detail { padding: 8px 0 40px; }
 .nav-row { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
 .back-btn {
   display: inline-flex; align-items: center; gap: 4px;
@@ -547,11 +636,64 @@ h1 { margin: 0; font-size: 22px; }
 .details-block :deep(.md-body table) { width: 100%; border-collapse: collapse; }
 .details-block :deep(.md-body th, .md-body td) { border: 1px solid var(--border); padding: 6px 10px; }
 
+/* ===== 网盘资源:一行一个,图标与配色跟随网盘类型,地址默认隐藏 ===== */
+.netdisk-block {
+  margin-top: 18px; padding: 18px 22px; border-radius: 18px;
+  border: 1px solid var(--border); box-shadow: var(--shadow); backdrop-filter: blur(8px);
+  background: linear-gradient(135deg, color-mix(in srgb, #f59e0b 7%, var(--card)), var(--card));
+}
+.netdisk-list { display: flex; flex-direction: column; gap: 10px; }
+.netdisk-row {
+  display: flex; align-items: stretch; gap: 8px; padding: 8px; border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--dk-c1) 26%, var(--border));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--dk-c1) 7%, var(--panel-solid)), var(--panel-solid));
+  transition: transform 0.18s, border-color 0.18s, box-shadow 0.18s;
+}
+.netdisk-row:hover {
+  transform: translateY(-2px); border-color: var(--dk-c1);
+  box-shadow: 0 10px 24px color-mix(in srgb, var(--dk-c1) 16%, transparent);
+}
+.netdisk-open {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 6px 8px;
+  border: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer;
+}
+.dk-icon {
+  flex: none; width: 46px; height: 46px; border-radius: 13px; display: flex;
+  align-items: center; justify-content: center; color: #fff; font-size: 16px; font-weight: 800;
+  letter-spacing: -0.4px; background: linear-gradient(135deg, var(--dk-c1), var(--dk-c2));
+  box-shadow: 0 8px 18px color-mix(in srgb, var(--dk-c1) 30%, transparent);
+}
+.dk-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.dk-body b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dk-body small { font-size: 11px; color: var(--text-soft); }
+.dk-code {
+  flex: none; padding: 5px 9px; border-radius: 9px; white-space: nowrap; font-size: 11px; font-weight: 600;
+  color: var(--dk-c2); border: 1px dashed var(--dk-c1);
+  background: color-mix(in srgb, var(--dk-c1) 12%, transparent);
+}
+.dk-go {
+  flex: none; width: 28px; height: 28px; border-radius: 8px; display: flex;
+  align-items: center; justify-content: center; font-size: 14px;
+  color: var(--text-soft); background: var(--bg-soft);
+  transition: background 0.18s, color 0.18s, transform 0.18s;
+}
+.netdisk-row:hover .dk-go { background: var(--dk-c1); color: #fff; transform: translate(2px, -2px); }
+.dk-copy {
+  flex: none; align-self: stretch; min-width: 78px; display: flex; align-items: center;
+  justify-content: center; gap: 5px; padding: 0 12px; border: 0; border-radius: 12px;
+  color: #fff; font-size: 12px; font-weight: 600; cursor: pointer;
+  background: linear-gradient(135deg, var(--dk-c1), var(--dk-c2));
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--dk-c1) 24%, transparent);
+  transition: filter 0.18s, transform 0.18s;
+}
+.dk-copy:hover { filter: brightness(1.08); transform: translateY(-1px); }
+
 /* ===== 截图轮播 ===== */
 .shots-block { margin-top: 22px; }
 .sec-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .sec-head h2 { margin: 0; font-size: 16px; }
 .count { font-size: 12px; color: var(--text-soft); }
+.sec-tip { margin-left: auto; font-size: 11px; color: var(--text-soft); }
 .arrows { margin-left: auto; display: flex; gap: 6px; }
 .arrow-btn {
   width: 30px; height: 30px; border-radius: 50%; cursor: pointer;
@@ -581,6 +723,11 @@ h1 { margin: 0; font-size: 22px; }
   cursor: pointer;
 }
 .slide img { display: block; width: 100%; height: auto; }
+.shot-fb {
+  display: flex; align-items: center; justify-content: center;
+  width: 100%; aspect-ratio: 16 / 9; font-size: 30px; color: var(--text-soft);
+  background: var(--bg-soft); border-radius: 10px;
+}
 /* 横屏截图:统一 16:9 展示,避免不同分辨率高低不齐 */
 .slide.landscape img { aspect-ratio: 16 / 9; object-fit: cover; }
 .slide.active {
@@ -602,20 +749,38 @@ h1 { margin: 0; font-size: 22px; }
   border: 1px dashed var(--border); border-radius: 14px;
 }
 
-/* 统计区(与网站详情页一致) */
-.stats { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
-.stat {
-  flex: 1 1 128px; min-width: 112px;
-  display: flex; flex-direction: column; gap: 3px;
-  padding: 12px 14px; border-radius: 14px;
-  background: var(--card); border: 1px solid var(--border);
+/* 统计区(与网站详情页同一套样式) */
+.stats {
+  display: grid; gap: 10px; margin: 16px 0 20px;
+  grid-template-columns: repeat(auto-fit, minmax(122px, 1fr));
+  padding: 14px;
+  border-radius: 18px;
+  border: 1px solid var(--border);
+  background:
+    linear-gradient(120deg, color-mix(in srgb, var(--accent) 10%, transparent), transparent 60%),
+    color-mix(in srgb, var(--accent) 3%, var(--card));
+  box-shadow: var(--shadow);
 }
-.stat b { font-size: 15px; font-weight: 600; }
-.stat span { font-size: 11.5px; color: var(--text-soft); }
-.stat.heat { border-color: var(--accent-soft); background: var(--accent-soft); }
+.stat {
+  padding: 12px 14px; border-radius: 12px;
+  background: color-mix(in srgb, var(--panel-solid) 62%, transparent);
+  border: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: 5px;
+  transition: transform 0.15s, border-color 0.15s, background 0.15s;
+}
+.stat:hover { transform: translateY(-2px); border-color: var(--accent-soft); background: var(--panel-solid); }
+.stat b { font-size: 17px; display: flex; align-items: center; gap: 6px; height: 24px; line-height: 24px; }
+.stat span { font-size: 12px; line-height: 16px; color: var(--text-soft); }
+.stat span em { font-style: normal; color: var(--accent); }
+.stat.heat {
+  background: linear-gradient(135deg, var(--accent-soft), transparent), color-mix(in srgb, var(--panel-solid) 62%, transparent);
+  border-color: var(--accent-soft);
+}
 .stat.heat b { color: var(--accent); }
+.stat.heat:hover { background: linear-gradient(135deg, var(--accent-soft), transparent), var(--panel-solid); }
 
-.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+.actions { display: flex; gap: 12px; margin: 0 0 24px; flex-wrap: wrap; }
+.actions:has(+ .ad-zone.adp-detail) { margin-bottom: 0; }
 .actions .btn { padding: 9px 16px; }
 .btn.like { color: var(--text-soft); }
 .btn.like.liked { color: #ef4444; border-color: #ef4444; background: rgba(239, 68, 68, 0.08); }
@@ -638,6 +803,7 @@ h1 { margin: 0; font-size: 22px; }
   max-width: min(92vw, 560px); max-height: 86vh;
   border-radius: 14px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
 }
+.v-fb { color: #fff; font-size: 15px; }
 .v-close {
   position: absolute; top: 18px; right: 20px;
   width: 34px; height: 34px; border-radius: 50%; cursor: pointer;
@@ -662,5 +828,10 @@ h1 { margin: 0; font-size: 22px; }
   .app-detail { padding: 14px 14px 30px; }
   .hero { flex-wrap: wrap; }
   .dl-btn { width: 100%; }
+  .netdisk-block { padding: 14px; }
+  .netdisk-row { flex-wrap: wrap; }
+  .netdisk-open { flex-basis: 100%; }
+  .dk-copy { width: 100%; padding: 8px; }
+  .sec-tip { display: none; }
 }
 </style>

@@ -1,6 +1,6 @@
 <script setup>
 // 首页:侧栏 + 收藏/常用 + 网站分类 / APP 分类 / 影视分类混排
-import { onMounted, onBeforeUnmount, watch, nextTick } from 'vue';
+import { computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue';
 import { store, homeSections } from '../store.js';
 import Sidebar from '../components/layout/Sidebar.vue';
 import AdZone from '../components/ads/AdZone.vue';
@@ -10,6 +10,13 @@ import TopSites from '../components/sites/TopSites.vue';
 import CategorySection from '../components/sites/CategorySection.vue';
 import AppSection from '../components/apps/AppSection.vue';
 import MediaSection from '../components/media/MediaSection.vue';
+import ArticleSection from '../components/articles/ArticleSection.vue';
+
+// APP/影视/文章卡片区块前只放一个独立广告位(appinline 里的 image/text/html),
+// 避免在每个分类区块里重复渲染同一条广告。
+const hasCardSection = computed(() =>
+  homeSections.value.some((s) => s.type === 'appcat' || s.type === 'mediacat' || s.type === 'articlecat')
+);
 
 // 搜索时该分类是否还有匹配网站(用于决定「分类之间」广告位是否显示,避免广告悬空)
 function catHasMatch(catId) {
@@ -59,10 +66,13 @@ onBeforeUnmount(() => sectionObserver?.disconnect());
       <AdZone position="banner" />
       <FavoritesSection />
       <TopSites />
+      <!-- APP/影视/文章卡片区块前的独立广告位(图片/文字/HTML),appcard 仍混进各分类网格 -->
+      <AdZone v-if="hasCardSection" position="appinline" />
       <!-- 网站分类与各 APP / 影视分类按后台混排顺序渲染 -->
       <template v-for="s in homeSections" :key="s.key">
         <AppSection v-if="s.type === 'appcat'" :cat-name="s.name" :meta="s.meta" />
         <MediaSection v-else-if="s.type === 'mediacat'" :cat-name="s.name" :meta="s.meta" />
+        <ArticleSection v-else-if="s.type === 'articlecat'" :cat-name="s.name" :meta="s.meta" />
         <template v-else>
           <CategorySection
             :category="s.cat" :data-cat-id="s.cat._id"

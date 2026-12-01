@@ -18,13 +18,15 @@ router.get('/', requireAuth, async (_req, res) => {
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
 
-  const [total, today, byDevice, byOs, byBrowser, byAction, byTarget, daily, desktop, mobile, home, byProvince, byProvinceDetail] = await Promise.all([
+  const [total, today, byDevice, byOs, byBrowser, byAction, byKind, byTarget, daily, desktop, mobile, home, byProvince, byProvinceDetail] = await Promise.all([
     WapStat.countDocuments(),
     WapStat.countDocuments({ at: { $gte: todayStart } }),
     WapStat.aggregate([{ $group: { _id: '$deviceKey', n: { $sum: 1 } } }]),
     WapStat.aggregate([{ $group: { _id: '$os', n: { $sum: 1 } } }]),
     WapStat.aggregate([{ $group: { _id: '$browser', n: { $sum: 1 } } }]),
     WapStat.aggregate([{ $group: { _id: '$action', n: { $sum: 1 } } }]),
+    // 按内容模块聚合(网站/APP/影视/文章/首页)
+    WapStat.aggregate([{ $group: { _id: '$kind', n: { $sum: 1 } } }]),
     // Top 目标(排除首页,首页 targetId 为 null 且单独统计)
     WapStat.aggregate([
       { $match: { kind: { $ne: 'home' } } },
@@ -136,6 +138,7 @@ router.get('/', requireAuth, async (_req, res) => {
     byOs: pick(byOs),
     byBrowser: pick(byBrowser),
     byAction: pick(byAction),
+    byKind: pick(byKind), // 各内容模块访问量
     byProvince: provinceMap, // 各省唯一用户数(按 IP 去重)
     byProvinceDetail: provinceDetail, // 各省详细构成(设备/系统/浏览器/动作),供地图悬停
     topTargets: byTarget.map((x) => ({

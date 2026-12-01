@@ -6,6 +6,8 @@ const layoutSchema = new mongoose.Schema(
   {
     key: { type: String, required: true, unique: true },
     sections: { type: [String], default: [] },
+    // 详情页统一排序里被隐藏的模块 key(首页布局忽略该字段)
+    hiddenSections: { type: [String], default: [] },
   },
   { timestamps: true }
 );

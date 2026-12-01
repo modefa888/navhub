@@ -4,6 +4,7 @@ import Comment from '../../models/comments/Comment.js';
 import Site from '../../models/sites/Site.js';
 import App from '../../models/apps/App.js';
 import Media from '../../models/media/Media.js';
+import Article from '../../models/articles/Article.js';
 import { requireAuth, optionalAuth } from '../../middleware/auth.js';
 import { auditHint } from '../../middleware/audit.js';
 import { consumeCaptchaToken } from './captcha.js';
@@ -12,7 +13,7 @@ import { describeClient, clientIp, lookupIpGeo } from '../../utils/clientInfo.js
 
 const router = Router();
 
-const TARGET_MODELS = { site: Site, app: App, media: Media };
+const TARGET_MODELS = { site: Site, app: App, media: Media, article: Article };
 const cleanText = (v, max) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 // withAdmin=true 时额外返回邮箱 / IP / 审核状态(仅管理端)
@@ -83,15 +84,18 @@ router.get('/all', requireAuth, async (_req, res) => {
   const siteIds = [...new Set(docs.filter((d) => d.targetType === 'site').map((d) => String(d.targetId)))];
   const appIds = [...new Set(docs.filter((d) => d.targetType === 'app').map((d) => String(d.targetId)))];
   const mediaIds = [...new Set(docs.filter((d) => d.targetType === 'media').map((d) => String(d.targetId)))];
-  const [sites, apps, medias] = await Promise.all([
+  const articleIds = [...new Set(docs.filter((d) => d.targetType === 'article').map((d) => String(d.targetId)))];
+  const [sites, apps, medias, articles] = await Promise.all([
     siteIds.length ? Site.find({ _id: { $in: siteIds } }).select('name').lean() : [],
     appIds.length ? App.find({ _id: { $in: appIds } }).select('name').lean() : [],
     mediaIds.length ? Media.find({ _id: { $in: mediaIds } }).select('name').lean() : [],
+    articleIds.length ? Article.find({ _id: { $in: articleIds } }).select('name').lean() : [],
   ]);
   const names = new Map([
     ...sites.map((s) => [`site:${s._id}`, s.name]),
     ...apps.map((a) => [`app:${a._id}`, a.name]),
     ...medias.map((m) => [`media:${m._id}`, m.name]),
+    ...articles.map((a) => [`article:${a._id}`, a.name]),
   ]);
   res.json(docs.map((d) => ({
     ...toDto(d, [], true),

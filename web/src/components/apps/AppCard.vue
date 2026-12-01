@@ -1,10 +1,11 @@
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { navigate } from '../../store.js';
 
 // APP 卡片:首页「APP 推荐」与详情页「同类推荐」共用
 const props = defineProps({ app: { type: Object, required: true } });
 const badIcon = ref(false);
+const badCover = ref(false);
 
 const PLATFORM = {
   android: { label: 'Android', icon: '🤖' },
@@ -15,6 +16,7 @@ const platform = computed(() => PLATFORM[props.app.platform] || PLATFORM.android
 const cover = computed(() => (props.app.screenshots || [])[0] || '');
 const shotCount = computed(() => (props.app.screenshots || []).length);
 const version = computed(() => String(props.app.version || '').replace(/^v/i, ''));
+watch(cover, () => { badCover.value = false; });
 
 function go() {
   navigate(`/app/${props.app._id}`);
@@ -23,11 +25,12 @@ function go() {
 
 <template>
   <article class="app-card" :title="app.name" @click="go">
-    <div v-if="cover" class="cover">
-      <img :src="cover" :alt="`${app.name} 运行截图`" loading="lazy" draggable="false" />
+    <div class="cover" :class="{ 'cover-empty': !cover || badCover }">
+      <img v-if="cover && !badCover" :src="cover" :alt="`${app.name} 运行截图`"
+        loading="lazy" draggable="false" @error="badCover = true" />
+      <span v-else>📱</span>
       <span v-if="shotCount > 1" class="shots-count">{{ shotCount }} 张</span>
     </div>
-    <div v-else class="cover cover-empty"><span>📱</span></div>
 
     <div class="body">
       <span class="icon">

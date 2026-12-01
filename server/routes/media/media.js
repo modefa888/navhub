@@ -1,17 +1,25 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
+import { fetch as undiciFetch, EnvHttpProxyAgent } from 'undici';
 import Media from '../../models/media/Media.js';
+import Layout from '../../models/system/Layout.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { auditHint } from '../../middleware/audit.js';
 import { cacheGet, cacheSet, cacheClear } from '../../utils/cache.js';
 import { trackWap } from '../../utils/wapTrack.js';
+import { parseVodSourceUrl, normalizeVodItem } from '../../utils/vodParser.js';
 
 const router = Router();
+
+// 服务器侧抓取第三方接口:有代理环境变量时走代理,否则直连
+const outboundDispatcher = (process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy)
+  ? new EnvHttpProxyAgent()
+  : undefined;
 
 const cleanText = (v, max = 200) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 const cleanLong = (v) => String(v ?? '').trim().slice(0, 10000);
 
-// 分享链接:允许 http(s) / magnet / ed2k / thunder,拒绝 javascript: 等危险协议
+// 链接清洗:允许 http(s) / magnet / ed2k / thunder,拒绝 javascript: 等危险协议
 function cleanLinkUrl(raw) {
   const v = String(raw ?? '').trim().slice(0, 500);
   if (!v) return '';
@@ -22,13 +30,30 @@ function cleanLinkUrl(raw) {
   return `https://${v}`;
 }
 
-function cleanLinks(list) {
+function cleanLinks(list, defaultLabel = '在线播放') {
   if (!Array.isArray(list)) return [];
   return list
     .map((it) => {
-      if (typeof it === 'string') return { label: '在线播放', url: cleanLinkUrl(it) };
+      if (typeof it === 'string') return { label: defaultLabel, url: cleanLinkUrl(it) };
       const url = cleanLinkUrl(it?.url);
-      return { label: cleanText(it?.label, 30) || '在线播放', url };
+      return { label: cleanText(it?.label, 30) || defaultLabel, url };
+    })
+    .filter((it) => it.url)
+    .slice(0, 8);
+}
+
+// 网盘链接:在普通链接基础上额外保留提取码(最多 20 字符)
+function cleanNetdiskLinks(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((it) => {
+      if (typeof it === 'string') return { label: '网盘下载', url: cleanLinkUrl(it), code: '' };
+      const url = cleanLinkUrl(it?.url);
+      return {
+        label: cleanText(it?.label, 30) || '网盘下载',
+        url,
+        code: cleanText(it?.code, 20),
+      };
     })
     .filter((it) => it.url)
     .slice(0, 8);
@@ -53,6 +78,52 @@ function cleanShots(list) {
   return list.map((s) => String(s ?? '').trim()).filter(Boolean).slice(0, 12);
 }
 
+const MEDIA_SECTIONS = ['hero', 'player', 'share', 'play', 'netdisk', 'details', 'shots', 'stats', 'actions', 'related', 'comments'];
+// 详情页模块顺序:过滤未知值/去重,并补齐未提交的模块,避免前端漏渲染
+function cleanSectionOrder(list) {
+  if (!Array.isArray(list)) return undefined;
+  const seen = new Set();
+  const out = [];
+  list.forEach((item) => {
+    const key = String(item ?? '').trim();
+    if (MEDIA_SECTIONS.includes(key) && !seen.has(key)) {
+      seen.add(key);
+      out.push(key);
+    }
+  });
+  MEDIA_SECTIONS.forEach((key) => { if (!seen.has(key)) out.push(key); });
+  return out;
+}
+
+// 全站统一顺序存于 Layout(key=media-detail)
+const MEDIA_SECTION_LAYOUT_KEY = 'media-detail';
+function normalizeMediaSections(value) {
+  const out = cleanSectionOrder(value);
+  return Array.isArray(out) ? out : cleanSectionOrder(MEDIA_SECTIONS);
+}
+function cleanHiddenSections(value) {
+  const valid = new Set(MEDIA_SECTIONS);
+  const out = [];
+  (Array.isArray(value) ? value : []).forEach((key) => {
+    const k = String(key || '').trim().slice(0, 40);
+    if (valid.has(k) && !out.includes(k)) out.push(k);
+  });
+  return out;
+}
+function withMediaSections(doc, globalOrder, globalHidden) {
+  const custom = normalizeMediaSections(doc.sectionOrder);
+  const customHidden = cleanHiddenSections(doc.hiddenSections);
+  const useGlobal = doc.useGlobalSections !== false;
+  return {
+    ...doc,
+    useGlobalSections: useGlobal,
+    customSectionOrder: custom,
+    customHiddenSections: customHidden,
+    hiddenSections: useGlobal ? globalHidden : customHidden,
+    sectionOrder: useGlobal ? globalOrder : custom,
+  };
+}
+
 // 从请求体组装可写字段;partial=true 时只带显式提交的字段(用于更新)
 function fieldsOf(body, partial = false) {
   const b = body || {};
@@ -72,13 +143,19 @@ function fieldsOf(body, partial = false) {
     ...(b.rating !== undefined && { rating: cleanText(b.rating, 10) }),
     ...(b.duration !== undefined && { duration: cleanText(b.duration, 30) }),
     ...(b.status !== undefined && { status: cleanText(b.status, 20) }),
-    ...(b.links !== undefined && { links: cleanLinks(b.links) }),
+    ...(b.links !== undefined && { links: cleanLinks(b.links, '分享链接') }),
+    ...(b.playLinks !== undefined && { playLinks: cleanLinks(b.playLinks, '在线播放') }),
+    ...(b.netdiskLinks !== undefined && { netdiskLinks: cleanNetdiskLinks(b.netdiskLinks) }),
     ...(b.tags !== undefined && { tags: cleanTags(b.tags) }),
     ...(b.screenshots !== undefined && { screenshots: cleanShots(b.screenshots) }),
+    ...(b.sectionOrder !== undefined && { sectionOrder: cleanSectionOrder(b.sectionOrder) }),
+    ...(b.hiddenSections !== undefined && { hiddenSections: cleanHiddenSections(b.hiddenSections) }),
+    ...(b.useGlobalSections !== undefined && { useGlobalSections: b.useGlobalSections !== false }),
+    ...(b.usePlayer !== undefined && { usePlayer: b.usePlayer === true }),
     ...(b.enabled !== undefined && { enabled: b.enabled !== false }),
   };
   if (!partial) {
-    delete all.enabled;
+    all.usePlayer = b.usePlayer === true;
     all.enabled = b.enabled !== false;
   }
   return all;
@@ -88,14 +165,26 @@ function fieldsOf(body, partial = false) {
 router.get('/', async (_req, res) => {
   const cached = cacheGet('media:public');
   if (cached) return res.json(cached);
-  const list = await Media.find({ enabled: true }).sort({ order: 1, createdAt: 1 }).lean();
+  const [docs, layoutDoc] = await Promise.all([
+    Media.find({ enabled: true }).sort({ order: 1, createdAt: 1 }).lean(),
+    Layout.findOne({ key: MEDIA_SECTION_LAYOUT_KEY }).lean(),
+  ]);
+  const globalOrder = normalizeMediaSections(layoutDoc?.sections);
+  const globalHidden = cleanHiddenSections(layoutDoc?.hiddenSections);
+  const list = docs.map((doc) => withMediaSections(doc, globalOrder, globalHidden));
   cacheSet('media:public', list);
   res.json(list);
 });
 
 // 管理列表(含停用项)
 router.get('/all', requireAuth, async (_req, res) => {
-  const list = await Media.find().sort({ order: 1, createdAt: 1 }).lean();
+  const [docs, layoutDoc] = await Promise.all([
+    Media.find().sort({ order: 1, createdAt: 1 }).lean(),
+    Layout.findOne({ key: MEDIA_SECTION_LAYOUT_KEY }).lean(),
+  ]);
+  const globalOrder = normalizeMediaSections(layoutDoc?.sections);
+  const globalHidden = cleanHiddenSections(layoutDoc?.hiddenSections);
+  const list = docs.map((doc) => withMediaSections(doc, globalOrder, globalHidden));
   res.json(list);
 });
 
@@ -116,6 +205,32 @@ router.put('/reorder', requireAuth, async (req, res) => {
   await Promise.all(items.map((it) => Media.findByIdAndUpdate(it._id, { order: it.order })));
   cacheClear('media:');
   res.json({ message: '排序已保存' });
+});
+
+// 一键解析视频详情接口:只做受白名单限制的代理,返回可填入表单的字段
+// 注册在 /:id 系列之前,避免被当成 id 处理
+router.post('/parse', requireAuth, async (req, res) => {
+  let url;
+  try {
+    url = parseVodSourceUrl(req.body?.url);
+  } catch (e) {
+    return res.status(400).json({ message: e.message });
+  }
+  try {
+    const resp = await undiciFetch(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
+      signal: AbortSignal.timeout(15000),
+      ...(outboundDispatcher ? { dispatcher: outboundDispatcher } : {}),
+    });
+    if (!resp.ok) return res.status(502).json({ message: `视频接口请求失败(${resp.status})` });
+    const data = await resp.json();
+    if (Number(data?.code) !== 1 || !Array.isArray(data.list) || !data.list.length) {
+      return res.status(404).json({ message: data?.msg || '未查询到视频信息' });
+    }
+    res.json({ fields: normalizeVodItem(data.list[0]) });
+  } catch (e) {
+    res.status(502).json({ message: `解析失败:${e.message}` });
+  }
 });
 
 // 更新(仅覆盖提交字段)
