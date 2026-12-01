@@ -1,5 +1,5 @@
-import WapStat from '../models/WapStat.js';
-import { describeClient, clientIp, lookupIpRegion } from '../utils/clientInfo.js';
+import WapStat from '../models/system/WapStat.js';
+import { describeClient, clientIp, lookupIpRegion } from './clientInfo.js';
 
 // 访问埋点工具:记录所有设备的浏览、点击、点赞、首页访问(手机/平板/桌面),机器人排除
 // 由 site/app 的 view/click/like 接口及首页 visit 接口在计数后调用(异步,失败不影响主流程)

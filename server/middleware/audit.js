@@ -1,4 +1,4 @@
-import OpLog from '../models/OpLog.js';
+import OpLog from '../models/system/OpLog.js';
 import { snapshotBefore, describeUpdate, describeCreate, describeDelete } from '../utils/auditDiff.js';
 
 // 后台写操作审计:请求成功后把「谁 / 什么时候 / 对什么做了什么」写入 OpLog,

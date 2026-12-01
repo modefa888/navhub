@@ -1,8 +1,8 @@
 import 'dotenv/config';
 import mongoose from 'mongoose';
-import { connectDB } from '../server/db.js';
-import Ad from '../server/models/Ad.js';
-import Category from '../server/models/Category.js';
+import { connectDB } from '../server/config/db.js';
+import Ad from '../server/models/ads/Ad.js';
+import Category from '../server/models/sites/Category.js';
 
 // 演示广告:按 name 幂等写入,重复执行只更新不重复新增
 const DEMO_ADS = [

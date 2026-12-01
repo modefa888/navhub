@@ -1,10 +1,10 @@
 import 'dotenv/config';
 import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
-import { connectDB } from '../server/db.js';
-import User from '../server/models/User.js';
-import Category from '../server/models/Category.js';
-import Site from '../server/models/Site.js';
+import { connectDB } from '../server/config/db.js';
+import User from '../server/models/system/User.js';
+import Category from '../server/models/sites/Category.js';
+import Site from '../server/models/sites/Site.js';
 
 const DATA = [
   {

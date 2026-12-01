@@ -11,10 +11,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import mongoose from 'mongoose';
-import { connectDB } from '../server/db.js';
-import App from '../server/models/App.js';
-import AppCategory from '../server/models/AppCategory.js';
-import AppSubcategory from '../server/models/AppSubcategory.js';
+import { connectDB } from '../server/config/db.js';
+import App from '../server/models/apps/App.js';
+import AppCategory from '../server/models/apps/AppCategory.js';
+import AppSubcategory from '../server/models/apps/AppSubcategory.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');

@@ -9,10 +9,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import mongoose from 'mongoose';
-import { connectDB } from '../server/db.js';
-import Media from '../server/models/Media.js';
-import MediaCategory from '../server/models/MediaCategory.js';
-import MediaSubcategory from '../server/models/MediaSubcategory.js';
+import { connectDB } from '../server/config/db.js';
+import Media from '../server/models/media/Media.js';
+import MediaCategory from '../server/models/media/MediaCategory.js';
+import MediaSubcategory from '../server/models/media/MediaSubcategory.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');

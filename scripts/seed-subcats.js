@@ -6,9 +6,9 @@
  */
 import 'dotenv/config';
 import mongoose from 'mongoose';
-import { connectDB } from '../server/db.js';
-import Site from '../server/models/Site.js';
-import Subcategory from '../server/models/Subcategory.js';
+import { connectDB } from '../server/config/db.js';
+import Site from '../server/models/sites/Site.js';
+import Subcategory from '../server/models/sites/Subcategory.js';
 
 // 关键词 → 二级分类
 const RULES = [

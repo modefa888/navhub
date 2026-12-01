@@ -1,14 +1,14 @@
 import mongoose from 'mongoose';
-import Site from '../models/Site.js';
-import Category from '../models/Category.js';
-import Subcategory from '../models/Subcategory.js';
-import Ad from '../models/Ad.js';
-import App from '../models/App.js';
-import AppCategory from '../models/AppCategory.js';
-import AppSubcategory from '../models/AppSubcategory.js';
-import Comment from '../models/Comment.js';
-import CommentSettings from '../models/CommentSettings.js';
-import Layout from '../models/Layout.js';
+import Site from '../models/sites/Site.js';
+import Category from '../models/sites/Category.js';
+import Subcategory from '../models/sites/Subcategory.js';
+import Ad from '../models/ads/Ad.js';
+import App from '../models/apps/App.js';
+import AppCategory from '../models/apps/AppCategory.js';
+import AppSubcategory from '../models/apps/AppSubcategory.js';
+import Comment from '../models/comments/Comment.js';
+import CommentSettings from '../models/comments/CommentSettings.js';
+import Layout from '../models/system/Layout.js';
 
 // 操作日志的「详细内容」:修改前后取快照做字段级对比,生成
 // 「评论开关:开启 → 关闭 · 屏蔽词:2 个 → 3 个」这种可读说明。
