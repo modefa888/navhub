@@ -39,6 +39,10 @@ export const store = reactive({
   subcats: [],           // 二级分类(自定义,挂在某一级分类下)
   appCategories: [],     // APP 分类(自定义,与网站分类独立)
   appSubcats: [],        // APP 二级分类(挂在 APP 一级分类下)
+  mediaCategories: [],   // 影视分类(与网站 / APP 分类独立)
+  mediaSubcats: [],      // 影视二级分类
+  medias: [],            // 影视分享(已上线)
+  mediasLoading: true,   // 影视列表加载中(详情页直达时避免先渲染首页)
   sites: [],
   topSites: [],
   ads: [],               // 已上线的广告(按位置过滤渲染)
@@ -112,6 +116,11 @@ export async function loadData(silent = false) {
     api.subcategories().then((list) => (store.subcats = list)).catch(() => {});
     api.appCategories().then((list) => (store.appCategories = list)).catch(() => {});
     api.appSubcategories().then((list) => (store.appSubcats = list)).catch(() => {});
+    api.medias().then((list) => (store.medias = list)).catch(() => {}).finally(() => {
+      store.mediasLoading = false;
+    });
+    api.mediaCategories().then((list) => (store.mediaCategories = list)).catch(() => {});
+    api.mediaSubcategories().then((list) => (store.mediaSubcats = list)).catch(() => {});
   } catch (e) {
     if (!silent) store.error = friendlyError(e);
   } finally {
@@ -262,11 +271,12 @@ export function findFavSite(id) {
   return store.sites.find((s) => s._id === id) || store.customFavs.find((f) => f._id === id) || null;
 }
 
-/* ===== 首页区块顺序:网站分类 + 各 APP 一级分类,按后台分类列表的混排顺序展示 ===== */
+/* ===== 首页区块顺序:网站分类 + APP 一级分类 + 影视分类,按后台分类列表的混排顺序展示 ===== */
 export const homeSections = computed(() => {
   const order = Array.isArray(store.layout?.sections) ? store.layout.sections : [];
   const catByKey = new Map(store.categories.map((c) => [`cat:${c._id}`, c]));
   const appMeta = new Map(store.appCategories.map((c) => [c.name, c]));
+  const mediaMeta = new Map(store.mediaCategories.map((c) => [c.name, c]));
 
   // APP 一级分类:分类目录里的顺序 + APP 实际用到的分类(目录外的按出现顺序补在后面)
   const appNames = [];
@@ -278,6 +288,16 @@ export const homeSections = computed(() => {
   store.apps.forEach((a) => addAppName(a.category));
   // 真正的 APP 分类只可能是「分类目录里的」或「APP 正在用的」,其余都是历史残留
   const knownAppNames = new Set(appNames);
+
+  // 影视一级分类:目录 + 实际使用的分类
+  const mediaNames = [];
+  const addMediaName = (n) => {
+    const name = String(n || '').trim();
+    if (name && !mediaNames.includes(name)) mediaNames.push(name);
+  };
+  store.mediaCategories.forEach((c) => addMediaName(c.name));
+  store.medias.forEach((m) => addMediaName(m.category));
+  const knownMediaNames = new Set(mediaNames);
 
   const out = [];
   const used = new Set();
@@ -294,21 +314,35 @@ export const homeSections = computed(() => {
     out.push({ type: 'appcat', key, name, meta: appMeta.get(name) || { name } });
   };
   const pushAllApps = () => appNames.forEach(pushApp);
+  const pushMedia = (name) => {
+    const key = `mediacat:${name}`;
+    if (used.has(key)) return;
+    used.add(key);
+    out.push({ type: 'mediacat', key, name, meta: mediaMeta.get(name) || { name } });
+  };
+  const pushAllMedia = () => mediaNames.forEach(pushMedia);
 
   order.forEach((k) => {
     if (k === 'app') return pushAllApps();          // 兼容旧配置:一个 'app' 代表全部 APP 区块
+    if (k === 'media') return pushAllMedia();       // 兼容:一个 'media' 代表全部影视区块
     if (k.startsWith('appcat:')) {
       // 分类改名/删除后,顺序里可能残留 appcat:旧名,跳过这些空壳区块
       const name = k.slice(7);
       if (knownAppNames.has(name)) pushApp(name);
       return;
     }
+    if (k.startsWith('mediacat:')) {
+      const name = k.slice(9);
+      if (knownMediaNames.has(name)) pushMedia(name);
+      return;
+    }
     const cat = catByKey.get(k);
     if (cat) pushCat(cat);
   });
 
-  // 没配置过顺序的:网站分类按 order 追加,再补上 APP 分类
+  // 没配置过顺序的:网站分类按 order 追加,再补上 APP / 影视分类
   store.categories.forEach(pushCat);
   appNames.forEach(pushApp);
+  mediaNames.forEach(pushMedia);
   return out;
 });

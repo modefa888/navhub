@@ -3,6 +3,7 @@ import AppSubcategory from '../models/AppSubcategory.js';
 import AppCategory from '../models/AppCategory.js';
 import App from '../models/App.js';
 import { requireAuth } from '../middleware/auth.js';
+import { auditHint } from '../middleware/audit.js';
 import { cacheGet, cacheSet, cacheClear } from '../utils/cache.js';
 
 const router = Router();
@@ -73,6 +74,7 @@ router.delete('/:id', requireAuth, async (req, res) => {
   }
   cacheClear('appsubcats:');
   cacheClear('apps:');
+  auditHint(res, { label: sub.name });
   res.json({ message: '已删除' });
 });
 

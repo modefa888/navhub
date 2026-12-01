@@ -3,6 +3,7 @@ import Category from '../models/Category.js';
 import Subcategory from '../models/Subcategory.js';
 import Site from '../models/Site.js';
 import { requireAuth } from '../middleware/auth.js';
+import { auditHint } from '../middleware/audit.js';
 import { cacheGet, cacheSet, cacheClear } from '../utils/cache.js';
 
 const router = Router();
@@ -75,6 +76,7 @@ router.delete('/:id', requireAuth, async (req, res) => {
   cacheClear('categories:');
   cacheClear('sites:');
   cacheClear('subcats:');
+  auditHint(res, { label: category.name, detail: '连同其下网站与二级分类一起删除' });
   res.json({ message: '已删除分类及其下网站、二级分类' });
 });
 

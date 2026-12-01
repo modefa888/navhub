@@ -5,23 +5,47 @@ import SelectMenu from './SelectMenu.vue';
 import ConfirmDialog from './ConfirmDialog.vue';
 import AdZone from './AdZone.vue';
 import AdCard from './AdCard.vue';
+import AdAppCard from './AdAppCard.vue';
 import SiteCard from './SiteCard.vue';
 import AppCard from './AppCard.vue';
+import MediaAdmin from './MediaAdmin.vue';
 import TagInput from './TagInput.vue';
 import { marked } from 'marked';
-import { api } from '../api.js';
+import { api, getToken } from '../api.js';
 import { tagColor } from '../tagcolor.js';
-import { oplog, pushLog, markUndone, clearLog } from '../oplog.js';
+import { chinaProvinces, chinaJd, chinaSouthFrame, chinaSouthJd, normalizeProvince, PROVINCE_LABELS } from '../chinaMap.js';
 
 const emit = defineEmits(['close']);
 // page=true:作为独立页面渲染(设置页);false:右侧抽屉(未再使用,保留兼容)
 const props = defineProps({ page: { type: Boolean, default: false } });
 const tab = ref('sites');
 const filterCat = ref('');
+const mediaAdminRef = ref(null);
 
 // 评论管理
 const comments = ref([]);
 const commentsLoading = ref(false);
+// 访客环境:设备图标 + 详情展开(UA / 来源页 / 分辨率 / 访客标识)
+const cmEnvOpen = ref({});
+const CM_DEVICE_ICON = { desktop: '💻', mobile: '📱', tablet: '💻', bot: '🤖', unknown: '❔' };
+const cmDeviceIcon = (c) => CM_DEVICE_ICON[c.deviceKey] || '💻';
+// 「已恢复显示」的悬浮提示:什么时候、被谁重新放出来的
+function cmRestoredTitle(c) {
+  const t = c.restoredAt ? new Date(c.restoredAt).toLocaleString('zh-CN', { hour12: false }) : '';
+  return `${t}${c.restoredBy ? ` 由 ${c.restoredBy} ` : ' '}恢复显示`;
+}
+function toggleCmEnv(id) {
+  cmEnvOpen.value[id] = !cmEnvOpen.value[id];
+}
+function cmReferer(v = '') {
+  if (!v) return '直接访问 / 站内跳转';
+  try {
+    const u = new URL(v);
+    return `${u.host}${u.pathname === '/' ? '' : u.pathname}`.slice(0, 80);
+  } catch {
+    return String(v).slice(0, 80);
+  }
+}
 function commentTime(v) {
   const d = new Date(v);
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('zh-CN', { hour12: false });
@@ -36,7 +60,13 @@ async function loadComments() {
     commentsLoading.value = false;
   }
 }
-watch(tab, (v) => { if (v === 'comments') loadComments(); });
+watch(tab, (v) => {
+  if (v === 'comments') loadComments();
+  if (v === 'log') loadOpLogs(true);
+  if (v === 'dash') loadData(true);
+  if (v === 'wap') loadWapStats();
+  if (v === 'media') mediaAdminRef.value?.load();
+});
 async function deleteComment(c) {
   if (!(await confirmRef.value.confirm({
     title: '删除评论',
@@ -186,20 +216,38 @@ async function saveCommentSettings() {
   }
 }
 
-// 评论审核:待审核筛选 + 一键通过
-const cmOnlyPending = ref(false);
+// 评论审核:全部 / 待审核 / 已隐藏 三种视图
+const cmFilter = ref('all');
 const cmPendingCount = computed(() => comments.value.filter((c) => c.status === 'pending').length);
+const cmHiddenCount = computed(() => comments.value.filter((c) => c.status === 'hidden').length);
 const cmVisible = computed(() =>
-  cmOnlyPending.value ? comments.value.filter((c) => c.status === 'pending') : comments.value
+  cmFilter.value === 'all' ? comments.value : comments.value.filter((c) => c.status === cmFilter.value)
 );
-async function approveComment(c) {
+const cmEmptyText = computed(() => {
+  if (!comments.value.length) return '暂无评论';
+  if (cmFilter.value === 'pending') return '没有待审核的评论';
+  if (cmFilter.value === 'hidden') return '没有已隐藏的评论';
+  return '暂无评论';
+});
+async function setCommentStatus(c, status, okText) {
   try {
-    const updated = await api.setCommentStatus(c._id, 'approved');
+    const updated = await api.setCommentStatus(c._id, status);
     Object.assign(c, updated);
-    showToast('已通过审核');
+    // 当前筛选视图里已经没有它了(如「已隐藏」里点了恢复显示),自动回到全部
+    if (cmFilter.value !== 'all' && cmFilter.value !== status) cmFilter.value = 'all';
+    showToast(okText);
   } catch (e) {
     showToast(e.message || '操作失败');
   }
+}
+async function approveComment(c) {
+  await setCommentStatus(c, 'approved', '已通过审核');
+}
+async function restoreComment(c) {
+  await setCommentStatus(c, 'approved', '已恢复显示');
+}
+async function hideComment(c) {
+  await setCommentStatus(c, 'hidden', '已隐藏,前台不再展示');
 }
 async function rejectComment(c) {
   await deleteComment(c);
@@ -207,6 +255,220 @@ async function rejectComment(c) {
 
 function onBackdrop() {
   if (!props.page) emit('close');
+}
+
+/* ===== 数据备份(JSON):网站 / APP / 影视 / 广告 的导出与导入 ===== */
+const KIND_LABEL = { sites: '网站', apps: 'APP', media: '影视', ads: '广告' };
+const jsonModeOptions = [
+  { value: 'merge', label: '合并模式(跳过已存在)' },
+  { value: 'replace', label: '覆盖模式(清空后导入)' },
+];
+const jsonImporting = ref(false);
+const jsonImport = reactive({ file: '', kind: '', items: [], categories: [], count: 0, mode: 'merge' });
+const jsonImportResult = ref('');
+const jsonFileName = computed(() => `navhub-${jsonImport.kind}-${new Date().toISOString().slice(0, 10)}.json`);
+
+/* ===== 导出备份:右下角悬浮进度,生成完成后确认才下载 ===== */
+const EXPORT_META = {
+  sites: { label: '网站数据', icon: '🌐', desc: '网站、分类与访问统计' },
+  apps: { label: 'APP 数据', icon: '📱', desc: '应用、分类与截图信息' },
+  media: { label: '影视分享数据', icon: '🎬', desc: '影视条目、分类、海报与分享链接' },
+  ads: { label: '广告数据', icon: '📣', desc: '广告位、投放内容与排序' },
+};
+const exportKinds = Object.entries(EXPORT_META).map(([value, meta]) => ({ value, ...meta }));
+const exportTask = reactive({
+  open: false,
+  status: 'idle', // preparing | streaming | ready | error
+  kind: '',
+  label: '',
+  icon: '',
+  fileName: '',
+  progress: 0,
+  loaded: 0,
+  total: 0,
+  blob: null,
+  message: '',
+});
+let exportController = null;
+let exportObjectUrl = '';
+const exportDockRef = ref(null);   // 内嵌进度卡:开始导出时滚到可见位置
+const exportStageText = computed(() => ({
+  preparing: '请求数据',
+  streaming: '生成文件',
+  ready: '可以下载',
+  error: '生成失败',
+}[exportTask.status] || ''));
+// 备份页的现有数据量(网站 / 分类 / APP / 广告)
+const dataStats = computed(() => [
+  { key: 'sites', icon: '🌐', label: '网站', value: store.sites.length },
+  { key: 'cats', icon: '📂', label: '分类', value: store.categories.length },
+  { key: 'apps', icon: '📱', label: 'APP', value: store.apps.length },
+  { key: 'ads', icon: '📣', label: '广告', value: store.ads.length },
+]);
+
+function humanSize(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(2)} MB`;
+}
+function exportFileNameFrom(res, fallback) {
+  const cd = res.headers.get('Content-Disposition') || '';
+  const m = cd.match(/filename="?([^";]+)"?/i) || cd.match(/filename\*=UTF-8''([^;]+)/i);
+  if (!m) return fallback;
+  try { return decodeURIComponent(m[1].trim()); } catch { return m[1].trim(); }
+}
+function resetExportTask() {
+  Object.assign(exportTask, {
+    open: true, status: 'preparing', kind: '', label: '', icon: '',
+    fileName: '', progress: 6, loaded: 0, total: 0, blob: null, message: '正在连接服务器…',
+  });
+}
+
+async function exportData(kind) {
+  if (exportTask.status === 'preparing' || exportTask.status === 'streaming') {
+    return showToast('备份正在生成中,请稍候');
+  }
+  if (exportObjectUrl) {
+    URL.revokeObjectURL(exportObjectUrl);
+    exportObjectUrl = '';
+  }
+  exportController?.abort();
+  resetExportTask();
+  // 进度卡内嵌在备份页空白区,小屏或长列表时先滚到可见处
+  nextTick(() => exportDockRef.value?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  const meta = EXPORT_META[kind] || { label: kind, icon: '📦' };
+  Object.assign(exportTask, {
+    kind,
+    label: meta.label,
+    icon: meta.icon,
+    fileName: `navhub-${kind}-${new Date().toISOString().slice(0, 10)}.json`,
+  });
+  exportController = new AbortController();
+  try {
+    const res = await fetch(`/api/import/export/${kind}`, {
+      headers: { Authorization: `Bearer ${getToken()}` },
+      signal: exportController.signal,
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || `导出失败(${res.status})`);
+    exportTask.fileName = exportFileNameFrom(res, exportTask.fileName);
+    exportTask.total = Number(res.headers.get('Content-Length')) || 0;
+    exportTask.status = 'streaming';
+    exportTask.progress = 18;
+    exportTask.message = '正在写入备份文件…';
+
+    const chunks = [];
+    if (res.body?.getReader) {
+      const reader = res.body.getReader();
+      let loaded = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        loaded += value.length;
+        exportTask.loaded = loaded;
+        exportTask.progress = exportTask.total
+          ? Math.min(98, Math.round((loaded / exportTask.total) * 100))
+          : Math.min(92, 24 + Math.round(loaded / 8192));
+      }
+    }
+    if (!exportTask.blob) {
+      exportTask.blob = res.body?.getReader
+        ? new Blob(chunks, { type: 'application/json;charset=utf-8' })
+        : await res.blob();
+    }
+    exportTask.loaded = exportTask.blob.size;
+    exportTask.total = exportTask.loaded;
+    exportTask.progress = 100;
+    exportTask.status = 'ready';
+    exportTask.message = '备份文件已生成,确认后立即开始下载';
+  } catch (e) {
+    if (e.name === 'AbortError') return;
+    exportTask.status = 'error';
+    exportTask.message = e.message || '备份生成失败';
+    showToast(e.message || '导出失败');
+  } finally {
+    exportController = null;
+  }
+}
+
+function closeExportTask() {
+  if (exportTask.status === 'preparing' || exportTask.status === 'streaming') exportController?.abort();
+  exportTask.open = false;
+  if (exportTask.status === 'error') exportTask.status = 'idle';
+}
+function confirmExportDownload() {
+  if (exportTask.status !== 'ready' || !exportTask.blob) return;
+  if (exportObjectUrl) URL.revokeObjectURL(exportObjectUrl);
+  exportObjectUrl = URL.createObjectURL(exportTask.blob);
+  const a = document.createElement('a');
+  a.href = exportObjectUrl;
+  a.download = exportTask.fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  exportTask.open = false;
+  showToast('已开始下载备份文件');
+  setTimeout(() => {
+    if (exportObjectUrl) {
+      URL.revokeObjectURL(exportObjectUrl);
+      exportObjectUrl = '';
+    }
+  }, 15000);
+}
+
+// 从导出文件结构自动识别数据类型
+function detectJsonKind(items, declared) {
+  if (['sites', 'apps', 'media', 'ads'].includes(declared)) return declared;
+  const s = items[0] || {};
+  if ('poster' in s || 'backdrop' in s || 'links' in s || 'cast' in s) return 'media';
+  if ('screenshots' in s || 'platform' in s || 'downloadUrl' in s) return 'apps';
+  if ('type' in s && 'position' in s) return 'ads';
+  if ('url' in s) return 'sites';
+  return '';
+}
+
+function onImportJsonFile(e) {
+  const f = e.target.files?.[0];
+  e.target.value = '';
+  if (!f) return;
+  f.text()
+    .then((text) => {
+      const data = JSON.parse(text);
+      const items = Array.isArray(data) ? data : data.items;
+      if (!Array.isArray(items) || !items.length) throw new Error('文件里没有可导入的数据');
+      const kind = detectJsonKind(items, data.kind);
+      if (!kind) throw new Error('无法识别数据类型(需要网站 / APP / 影视 / 广告的导出文件)');
+      Object.assign(jsonImport, {
+        file: f.name, kind, items, count: items.length, mode: 'merge',
+        categories: Array.isArray(data.categories) ? data.categories : [],
+      });
+      jsonImportResult.value = '';
+      showToast(`已解析 ${items.length} 条${KIND_LABEL[kind]}数据,请选择导入模式`);
+    })
+    .catch((err) => showToast(err.message || '文件解析失败'));
+}
+
+async function runJsonImport() {
+  if (!jsonImport.kind || jsonImporting.value) return;
+  if (jsonImport.mode === 'replace' && !(await confirmRef.value.confirm({
+    title: `覆盖导入${KIND_LABEL[jsonImport.kind]}`,
+    message: `将清空现有${KIND_LABEL[jsonImport.kind]}的全部数据,再导入 ${jsonImport.count} 条,该操作不可恢复。确定吗?`,
+    confirmText: '清空并导入',
+    danger: true,
+  }))) return;
+  jsonImporting.value = true;
+  try {
+    const r = await api.importJson(jsonImport.kind, jsonImport.items, jsonImport.mode, jsonImport.categories);
+    jsonImportResult.value = r.message || '导入完成';
+    showToast('导入完成');
+    Object.assign(jsonImport, { file: '', kind: '', items: [], categories: [], count: 0 });
+    await loadData(true);
+  } catch (e) {
+    showToast(e.message || '导入失败');
+  } finally {
+    jsonImporting.value = false;
+  }
 }
 
 // 网站列表按分类分组(叠加全局搜索关键词过滤)
@@ -458,14 +720,23 @@ async function saveOrder(ctx) {
         .filter((x) => x.type === 'appcat')
         .map((x) => x.meta?._id)
         .filter(Boolean);
+      const mediaCatIds = homeSections.value
+        .filter((x) => x.type === 'mediacat')
+        .map((x) => x.meta?._id)
+        .filter(Boolean);
       const catById = new Map(store.categories.map((c) => [c._id, c]));
       store.categories = catIds.map((id) => catById.get(id)).filter(Boolean);
       const appById = new Map(store.appCategories.map((c) => [c._id, c]));
       store.appCategories = appCatIds.map((id) => appById.get(id)).filter(Boolean);
+      const mediaById = new Map(store.mediaCategories.map((c) => [c._id, c]));
+      store.mediaCategories = mediaCatIds.map((id) => mediaById.get(id)).filter(Boolean);
       await Promise.all([
         api.reorderCategories(catIds.map((id, i) => ({ _id: id, order: i }))).catch(() => {}),
         appCatIds.length
           ? api.reorderAppCategories(appCatIds.map((id, i) => ({ _id: id, order: i }))).catch(() => {})
+          : Promise.resolve(),
+        mediaCatIds.length
+          ? api.reorderMediaCategories(mediaCatIds.map((id, i) => ({ _id: id, order: i }))).catch(() => {})
           : Promise.resolve(),
       ]);
       showToast('首页区块顺序已保存');
@@ -750,7 +1021,6 @@ async function saveSite() {
       const created = await api.createSite(payload);
       store.sites.push(withCategory(created));
       bumpSiteCount(siteFormCat.value, 1);
-      pushLog({ kind: 'site', label: created.name || siteForm.name, detail: created.url || siteForm.url, ids: [created._id] });
     }
     // 二级分类不存在时自动登记到目录,方便下次直接选
     const subName = String(siteForm.subcategory || '').trim();
@@ -859,7 +1129,6 @@ async function saveCat() {
       });
       store.categories.push({ ...created, siteCount: 0 });
       store.categories.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-      pushLog({ kind: 'cat', label: created.name, detail: `${created.icon || '📂'} 新建分类`, catIds: [created._id] });
     }
     catModalOpen.value = false;
     showToast('已保存');
@@ -914,6 +1183,7 @@ watch(tab, (t) => {
   if (t === 'cats') {
     syncSubcats();
     syncAppSubcats();
+    syncMediaSubcats();
   }
 });
 
@@ -930,10 +1200,11 @@ async function refreshStoreAds() {
   } catch { /* 静默 */ }
 }
 
-const POS_LABEL = { banner: '首页横幅', inline: '分类之间', sidebar: '侧栏', footer: '页脚上方', detail: '详情页', detailL: '详情页左侧', detailR: '详情页右侧' };
-const TYPE_LABEL = { image: '图片', text: '文字卡片', html: '代码', card: '模拟卡片' };
+const POS_LABEL = { banner: '首页横幅', inline: '分类之间', sidebar: '侧栏', footer: '页脚上方', detail: '详情页', detailL: '详情页左侧', detailR: '详情页右侧', appinline: 'APP 区块之间' };
+const TYPE_LABEL = { image: '图片', text: '文字卡片', html: '代码', card: '模拟卡片', appcard: 'APP 模拟卡片' };
 // inline 广告在列表里显示它挂在哪个分类之后;模拟卡片则显示混入哪个分类网格
 function posLabel(a) {
+  if (a.type === 'appcard') return `APP 模拟卡片 · ${a.appCategory || 'APP 推荐'}`;
   if (a.position !== 'inline') return POS_LABEL[a.position];
   const c = store.categories.find((x) => x._id === (a.afterCategory || ''));
   const name = c ? c.name : '首个分类';
@@ -946,9 +1217,10 @@ const AD_PAGE_OPTIONS = [
 ];
 const HOME_POS_OPTIONS = [
   { value: 'banner', label: '⭐ 顶部横幅(搜索框下方)' },
-  { value: 'inline', label: '📋 分类区块之间' },
+  { value: 'inline', label: '📋 网站分类区块之间' },
   { value: 'sidebar', label: '🖥️ 侧边栏' },
   { value: 'footer', label: '⬇️ 页脚上方' },
+  { value: 'appinline', label: '📱 APP 分类区块之间' },
 ];
 const DETAIL_POS_OPTIONS = [
   { value: 'detail', label: '📄 通栏(同分类推荐上方)' },
@@ -968,27 +1240,36 @@ const typeOptions = [
   { value: 'image', label: '图片 Banner' },
   { value: 'text', label: '文字/链接卡片' },
   { value: 'card', label: '模拟卡片(混入网站网格)' },
+  { value: 'appcard', label: 'APP 模拟卡片(混入 APP 网格)' },
   { value: 'html', label: '自定义 HTML/JS' },
 ];
 
 // 拖拽过程中被卸载(切 tab / 关闭面板)时清理监听,避免指针状态残留
-onBeforeUnmount(() => resetDrag());
+onBeforeUnmount(() => {
+  resetDrag();
+  exportController?.abort();
+  if (exportObjectUrl) URL.revokeObjectURL(exportObjectUrl);
+});
 
 const adModalOpen = ref(false);
 const adForm = reactive({
-  _id: '', name: '', type: 'image', position: 'banner', afterCategory: '',
+  _id: '', name: '', type: 'image', position: 'banner', afterCategory: '', appCategory: '',
   title: '', description: '', imageUrl: '', linkUrl: '', html: '', enabled: true, closable: false, heat: 0, imageOnly: false,
 });
-// inline 广告:未指定分类时默认插到第一个分类之后
+// inline / appinline 广告:未指定分类时默认插到第一个分类之后
 function normalizeInlineCat() {
-  if (adForm.position === 'inline' && !adForm.afterCategory) {
+  if (adForm.position === 'inline' && adForm.type !== 'appcard' && !adForm.afterCategory) {
     adForm.afterCategory = store.categories[0]?._id || '';
+  }
+  if (adForm.type === 'appcard' && adForm.position === 'appinline' && !adForm.appCategory) {
+    adForm.appCategory = store.appCategories[0]?.name || 'APP 推荐';
   }
 }
 watch(() => adForm.position, () => normalizeInlineCat());
-// 模拟卡片必须挂到某个分类网格中,切换类型时自动落到「分类区块之间」
+// 模拟卡片必须挂到某个分类网格中,切换类型时自动落到对应区块
 watch(() => adForm.type, (t) => {
   if (t === 'card' && adForm.position !== 'inline') adForm.position = 'inline';
+  if (t === 'appcard' && adForm.position !== 'appinline') adForm.position = 'appinline';
 });
 // 图片 URL 实时预览
 const adImgOk = ref(null);
@@ -1006,7 +1287,7 @@ function syncPreview() {
   previewAd.value = { ...adForm, _id: 'preview-' + ++previewSeq.value, clicks: 0, enabled: true };
 }
 watch(
-  () => [adForm.type, adForm.position, adForm.title, adForm.description, adForm.imageUrl, adForm.linkUrl, adForm.html, adForm.closable, adForm.heat, adForm.afterCategory, adForm.imageOnly].join('\u0000'),
+  () => [adForm.type, adForm.position, adForm.title, adForm.description, adForm.imageUrl, adForm.linkUrl, adForm.html, adForm.closable, adForm.heat, adForm.afterCategory, adForm.appCategory, adForm.imageOnly].join('\u0000'),
   () => {
     clearTimeout(previewTimer);
     previewTimer = setTimeout(syncPreview, 350);
@@ -1016,6 +1297,7 @@ watch(
 const previewEmpty = computed(() => {
   if (adForm.type === 'image') return !adForm.imageUrl.trim();
   if (adForm.type === 'card') return adForm.imageOnly ? !adForm.imageUrl.trim() : !adForm.title.trim();
+  if (adForm.type === 'appcard') return !adForm.title.trim();
   if (adForm.type === 'text') return !adForm.title.trim();
   return !adForm.html.trim();
 });
@@ -1023,7 +1305,7 @@ const previewEmpty = computed(() => {
 /* 预览按首页真实宽度渲染,再整体缩放适配面板列宽:屏幕越宽越接近真实大小 */
 const stageWrap = ref(null);
 const previewScale = ref(1);
-const previewRealW = computed(() => (adForm.position === 'sidebar' ? 190 : adForm.type === 'card' ? 260 : 1024)); // 首页各槽位真实宽度
+const previewRealW = computed(() => (adForm.position === 'sidebar' ? 190 : adForm.type === 'card' || adForm.type === 'appcard' ? 260 : 1024)); // 首页各槽位真实宽度
 function fitPreview() {
   const el = stageWrap.value;
   if (!el) return;
@@ -1047,7 +1329,8 @@ onBeforeUnmount(() => stageRO?.disconnect());
 
 function openAddAd() {
   Object.assign(adForm, {
-    _id: '', name: '', type: 'image', position: adGroup.value === 'detail' ? 'detail' : 'banner', afterCategory: '',
+    _id: '', name: '', type: 'image', position: adGroup.value === 'detail' ? 'detail' : 'banner',
+    afterCategory: '', appCategory: '',
     title: '', description: '', imageUrl: '', linkUrl: '', html: '', enabled: true, closable: false, heat: 0, imageOnly: false,
   });
   normalizeInlineCat();
@@ -1058,6 +1341,7 @@ function openEditAd(ad) {
   Object.assign(adForm, {
     _id: ad._id, name: ad.name, type: ad.type, position: ad.position,
     afterCategory: ad.afterCategory || '',
+    appCategory: ad.appCategory || '',
     title: ad.title || '', description: ad.description || '',
     imageUrl: ad.imageUrl || '', linkUrl: ad.linkUrl || '', html: ad.html || '',
     enabled: ad.enabled !== false, closable: ad.closable === true, heat: ad.heat || 0, imageOnly: ad.imageOnly === true,
@@ -1073,6 +1357,7 @@ function adValidate() {
   if (adForm.type === 'text' && !adForm.title.trim()) return '文字卡片需要填写标题';
   if (adForm.type === 'card' && adForm.imageOnly && !adForm.imageUrl.trim()) return '纯图片卡片需要填写图片 URL';
   if (adForm.type === 'card' && !adForm.imageOnly && !adForm.title.trim()) return '模拟卡片需要填写卡片名称';
+  if (adForm.type === 'appcard' && !adForm.title.trim()) return 'APP 模拟卡片需要填写卡片名称';
   if (adForm.type === 'html' && !adForm.html.trim()) return '请填写广告代码';
   return '';
 }
@@ -1088,12 +1373,6 @@ async function saveAd() {
     } else {
       const created = await api.createAd(adForm);
       adminAds.value.push(created);
-      pushLog({
-        kind: 'ad',
-        label: created.name,
-        detail: `${POS_LABEL[created.position] || ''} · ${TYPE_LABEL[created.type] || ''}`,
-        ids: [created._id],
-      });
     }
     adModalOpen.value = false;
     adGroup.value = isDetailPos(adForm.position) ? 'detail' : 'home';
@@ -1450,7 +1729,6 @@ async function saveApp() {
     } else {
       const created = await api.createApp(payload);
       adminApps.value.push(created);
-      pushLog({ kind: 'app', label: created.name, detail: `APP · ${PLATFORM_LABEL[created.platform] || 'Android'}`, ids: [created._id] });
     }
     // 自定义的 APP 分类 / 二级分类自动登记到目录,方便分类页管理与下次选择
     const catName = String(appForm.category || '').trim();
@@ -1798,7 +2076,193 @@ async function removeAppSub(sub, cat) {
   }
 }
 
+/* ===== 影视分类管理(与网站 / APP 分类独立) ===== */
+const mediaCatModalOpen = ref(false);
+const mediaCatIconUploading = ref(false);
+const mediaCatForm = reactive({ _id: '', name: '', emoji: '🎬', description: '', icon: '' });
+
+const mediaCatList = computed(() => {
+  const map = new Map();
+  store.mediaCategories.forEach((c) => map.set(c.name, { ...c }));
+  store.medias.forEach((m) => {
+    const n = String(m.category || '').trim();
+    if (n && !map.has(n)) map.set(n, { _id: '', name: n });
+  });
+  return [...map.values()];
+});
+function mediaCountOf(name) {
+  return store.medias.filter((m) => m.category === name).length;
+}
+function openAddMediaCat() {
+  Object.assign(mediaCatForm, { _id: '', name: '', emoji: '🎬', description: '', icon: '' });
+  mediaCatModalOpen.value = true;
+}
+function openEditMediaCat(c) {
+  Object.assign(mediaCatForm, {
+    _id: c._id, name: c.name, emoji: c.emoji || '🎬', description: c.description || '', icon: c.icon || '',
+  });
+  mediaCatModalOpen.value = true;
+}
+async function onPickMediaCatIcon(e) {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  if (!/^image\//i.test(file.type)) return showToast('请选择图片文件');
+  if (file.size > 4 * 1024 * 1024) return showToast('图片不能超过 4MB');
+  mediaCatIconUploading.value = true;
+  try {
+    const r = await api.uploadScreenshot(await fileToDataUrl(file));
+    mediaCatForm.icon = r.url;
+    showToast('图标已上传');
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    mediaCatIconUploading.value = false;
+  }
+}
+async function saveMediaCat() {
+  const name = mediaCatForm.name.trim();
+  if (!name) return showToast('请填写影视分类名称');
+  const payload = {
+    name, emoji: mediaCatForm.emoji.trim() || '🎬',
+    description: mediaCatForm.description.trim(), icon: mediaCatForm.icon.trim(),
+  };
+  try {
+    if (mediaCatForm._id) {
+      const old = store.mediaCategories.find((x) => x._id === mediaCatForm._id);
+      const updated = await api.updateMediaCategory(mediaCatForm._id, payload);
+      const i = store.mediaCategories.findIndex((x) => x._id === updated._id);
+      if (i !== -1) store.mediaCategories[i] = updated;
+      if (old && old.name !== updated.name) {
+        store.medias.forEach((m) => { if (m.category === old.name) m.category = updated.name; });
+      }
+    } else {
+      const created = await api.createMediaCategory(payload);
+      store.mediaCategories.push(created);
+    }
+    mediaCatModalOpen.value = false;
+    showToast('已保存');
+  } catch (e) {
+    showToast(e.status === 404 ? '影视分类接口未生效,请重启 Node 服务后再试' : e.message);
+  }
+}
+async function removeMediaCat(c) {
+  if (!c._id) return showToast('该分类还没登记到目录,先点「登记/改名」保存一次即可管理');
+  if (!(await confirmRef.value.confirm({
+    title: '删除影视分类',
+    message: `删除「${c.name}」后,该分类下的 ${mediaCountOf(c.name)} 部影视会变为未分类(影视本身保留)。确定吗?`,
+    confirmText: '删除', danger: true,
+  }))) return;
+  try {
+    await api.deleteMediaCategory(c._id);
+    store.mediaCategories = store.mediaCategories.filter((x) => x._id !== c._id);
+    store.medias.forEach((m) => { if (m.category === c.name) m.category = ''; });
+    showToast('已删除');
+  } catch (e) {
+    showToast(e.status === 404 ? '影视分类接口未生效,请重启 Node 服务后再试' : e.message);
+  }
+}
+
+/* ===== 影视二级分类管理 ===== */
+const mediaSubModalOpen = ref(false);
+const mediaSubForm = reactive({ _id: '', name: '', categoryId: '', categoryName: '' });
+function mediaCatOfName(name) {
+  return store.mediaCategories.find((c) => c.name === name);
+}
+function mediaSubNamesOf(catName) {
+  if (!catName) return [];
+  const cat = mediaCatOfName(catName);
+  const fromTable = cat
+    ? store.mediaSubcats.filter((s) => String(s.category?._id || s.category) === String(cat._id)).map((s) => s.name)
+    : [];
+  const fromData = store.medias.filter((m) => m.category === catName).map((m) => m.subcategory).filter(Boolean);
+  return [...new Set([...fromTable, ...fromData])];
+}
+function mediaSubPills(cat) {
+  const list = cat._id
+    ? store.mediaSubcats.filter((s) => String(s.category?._id || s.category) === String(cat._id)).map((s) => ({ ...s }))
+    : [];
+  const names = new Set(list.map((s) => s.name));
+  store.medias.filter((m) => m.category === cat.name).forEach((m) => {
+    const n = String(m.subcategory || '').trim();
+    if (!n || names.has(n)) return;
+    names.add(n);
+    list.push({ _id: '', name: n, virtual: true });
+  });
+  return list;
+}
+let mediaSubSynced = false;
+async function syncMediaSubcats() {
+  if (!store.isAdmin || mediaSubSynced || !store.mediaCategories.length) return;
+  mediaSubSynced = true;
+  for (const cat of store.mediaCategories) {
+    const existing = new Set(
+      store.mediaSubcats.filter((s) => String(s.category?._id || s.category) === String(cat._id)).map((s) => s.name)
+    );
+    const used = [...new Set(store.medias.filter((m) => m.category === cat.name).map((m) => m.subcategory).filter(Boolean))];
+    for (const name of used) {
+      if (existing.has(name)) continue;
+      try {
+        store.mediaSubcats.push(await api.createMediaSubcategory({ name, category: cat._id }));
+      } catch { /* 已存在或接口未就绪 */ }
+    }
+  }
+}
+function openAddMediaSub(cat) {
+  if (!cat._id) return showToast('请先登记该影视分类(点「登记/改名」)后再添加二级分类');
+  Object.assign(mediaSubForm, { _id: '', name: '', categoryId: String(cat._id), categoryName: cat.name });
+  mediaSubModalOpen.value = true;
+}
+function openEditMediaSub(sub, cat) {
+  if (!sub._id) return showToast('该二级分类还没登记到目录,请重启 Node 服务后会自动登记');
+  Object.assign(mediaSubForm, { _id: sub._id, name: sub.name, categoryId: String(sub.category), categoryName: cat.name });
+  mediaSubModalOpen.value = true;
+}
+async function saveMediaSub() {
+  const name = mediaSubForm.name.trim();
+  if (!name) return showToast('请填写二级分类名称');
+  try {
+    if (mediaSubForm._id) {
+      const old = store.mediaSubcats.find((x) => x._id === mediaSubForm._id);
+      const updated = await api.updateMediaSubcategory(mediaSubForm._id, { name });
+      const i = store.mediaSubcats.findIndex((x) => x._id === updated._id);
+      if (i !== -1) store.mediaSubcats[i] = updated;
+      if (old && old.name !== updated.name) {
+        const patch = { subcategory: updated.name };
+        store.medias.forEach((m) => {
+          if (m.category === mediaSubForm.categoryName && m.subcategory === old.name) Object.assign(m, patch);
+        });
+      }
+    } else {
+      const created = await api.createMediaSubcategory({ name, category: mediaSubForm.categoryId });
+      store.mediaSubcats.push(created);
+    }
+    mediaSubModalOpen.value = false;
+    showToast('已保存');
+  } catch (e) {
+    showToast(e.status === 404 ? '影视二级分类接口未生效,请重启 Node 服务后再试' : e.message);
+  }
+}
+async function removeMediaSub(sub, cat) {
+  if (!(await confirmRef.value.confirm({
+    title: '删除影视二级分类',
+    message: `删除「${sub.name}」后,该分类下影视的二级分类会被清空(影视本身保留)。确定吗?`,
+    confirmText: '删除', danger: true,
+  }))) return;
+  try {
+    await api.deleteMediaSubcategory(sub._id);
+    store.mediaSubcats = store.mediaSubcats.filter((x) => x._id !== sub._id);
+    store.medias.forEach((m) => {
+      if (m.category === cat.name && m.subcategory === sub.name) m.subcategory = '';
+    });
+    showToast('已删除');
+  } catch (e) {
+    showToast(e.status === 404 ? '影视二级分类接口未生效,请重启 Node 服务后再试' : e.message);
+  }
+}
+
 /* ===== 书签导入:先在本地解析预览,二次确认后才写入数据库 ===== */
+const importView = ref('bookmark');  // bookmark | backup,导入面板内的子标签
 const importing = ref(false);
 const importResult = ref('');
 const importHtml = ref('');        // 已选文件的原文,确认时才提交
@@ -1807,16 +2271,21 @@ const importPreview = ref(null);   // { groups, totalSites, totalNew, totalDup }
 const IMPORT_MAX_CATEGORIES = 60;  // 与后端保持一致
 const IMPORT_MAX_PER_CATEGORY = 120;
 
-// 本地解析 Netscape 书签 HTML:每个链接取最近一级 <H3> 文件夹作为分类名
+// 本地解析 Netscape 书签 HTML:每个链接取最近一级 <H3> 文件夹作为分类名;
+// 直接挂在根目录(没有文件夹)的书签单独归入「未分类」,且不占用分类数上限
+const IMPORT_UNCATEGORIZED = '未分类';
 function parseBookmarksHtml(html) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
-  const groups = new Map();
+  // 先占位,保证「未分类」永远排在第一个、不会被上限挤掉
+  const groups = new Map([[IMPORT_UNCATEGORIZED, []]]);
+  const skippedCats = new Set();
+  let skippedSites = 0;
   doc.querySelectorAll('a[href]').forEach((a) => {
     const url = (a.getAttribute('href') || '').trim();
     if (!/^https?:\/\//i.test(url)) return;
     const name = (a.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
     if (!name) return;
-    let folder = '导入书签';
+    let folder = IMPORT_UNCATEGORIZED;
     // 取最近一级 <DL> 之前的 <H3> 作为分类名(浏览器解析时 H3 可能在 <DT> 内)
     let node = a.closest('dl')?.previousElementSibling;
     let h3 = null;
@@ -1824,21 +2293,27 @@ function parseBookmarksHtml(html) {
       h3 = node.tagName === 'H3' ? node : node.querySelector?.('h3');
       if (!h3) node = node.previousElementSibling;
     }
-    if (h3) folder = (h3.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 30) || '导入书签';
+    if (h3) {
+      folder = (h3.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 30) || IMPORT_UNCATEGORIZED;
+    }
     if (!groups.has(folder)) {
-      if (groups.size >= IMPORT_MAX_CATEGORIES) return;
+      // 上限只约束真实分类,「未分类」单独保留
+      if (groups.size > IMPORT_MAX_CATEGORIES) { skippedCats.add(folder); skippedSites++; return; }
       groups.set(folder, []);
     }
     const list = groups.get(folder);
-    if (list.length >= IMPORT_MAX_PER_CATEGORY) return;
+    if (list.length >= IMPORT_MAX_PER_CATEGORY) { skippedSites++; return; }
     if (!list.some((s) => s.url === url)) list.push({ name, url: url.slice(0, 500) });
   });
-  return [...groups.entries()].map(([name, sites]) => ({ name, sites }));
+  const list = [...groups.entries()]
+    .filter(([, sites]) => sites.length)          // 没有未分类书签时不显示空分组
+    .map(([name, sites]) => ({ name, sites }));
+  return { groups: list, skippedCats: skippedCats.size, skippedSites };
 }
 
 // 生成预览:标注每个分类是新建还是已存在、每条书签是否重复
 function buildImportPreview(html) {
-  const groups = parseBookmarksHtml(html);
+  const { groups, skippedCats, skippedSites } = parseBookmarksHtml(html);
   if (!groups.length) return null;
   const existUrls = new Set(store.sites.map((s) => s.url));
   const existCats = new Set(store.categories.map((c) => c.name));
@@ -1857,9 +2332,14 @@ function buildImportPreview(html) {
     totalSites += items.length;
     totalNew += newCount;
     totalDup += dupCount;
-    return { name, isNew: !existCats.has(name), sites: items, newCount, dupCount, checked: true };
+    return {
+      name,
+      uncategorized: name === IMPORT_UNCATEGORIZED,
+      isNew: !existCats.has(name),
+      sites: items, newCount, dupCount, checked: true,
+    };
   });
-  return { groups: out, totalSites, totalNew, totalDup };
+  return { groups: out, totalSites, totalNew, totalDup, skippedCats, skippedSites };
 }
 
 /* ===== 勾选:只导入选中的分类/网站 ===== */
@@ -1965,7 +2445,12 @@ function onPickFile(e) {
       showToast('没有解析到可导入的书签(需为浏览器导出的 HTML)');
       return;
     }
-    showToast(`已解析 ${preview.groups.length} 个分类 / ${preview.totalSites} 条书签,确认后才会保存`);
+    const uncat = preview.groups.find((g) => g.uncategorized);
+    showToast(
+      `已解析 ${preview.groups.length} 个分类 / ${preview.totalSites} 条书签`
+      + (uncat ? `(含未分类 ${uncat.sites.length} 条)` : '')
+      + ',确认后才会保存'
+    );
   };
   reader.onerror = () => showToast('文件读取失败');
   reader.readAsText(file);
@@ -1981,23 +2466,13 @@ async function confirmImport() {
   importing.value = true;
   try {
     const fileName = importFileName.value || '书签导入';
-    const beforeSites = new Set(store.sites.map((s) => s._id));
-    const beforeCats = new Set(store.categories.map((c) => c._id));
-    const r = await api.importBookmarks(payloadHtml);
+    const r = await api.importBookmarks(payloadHtml, fileName);
     importResult.value = r.message;
     importPreview.value = null;
     importHtml.value = '';
     importFileName.value = '';
     showToast('导入完成');
     await loadData(true); // 静默刷新,不闪 loading
-    // 对比出本次新增的站点/分类,写进添加记录,方便整批回撤
-    pushLog({
-      kind: 'import',
-      label: fileName,
-      detail: r.message || `新增 ${r.addedCategories || 0} 个分类 / ${r.addedSites || 0} 个网站`,
-      ids: store.sites.filter((s) => !beforeSites.has(s._id)).map((s) => s._id),
-      catIds: store.categories.filter((c) => !beforeCats.has(c._id)).map((c) => c._id),
-    });
   } catch (err) {
     showToast(err.message);
   } finally {
@@ -2130,70 +2605,651 @@ async function clearAllDupCatSites() {
   }
 }
 
-/* ===== 添加记录与回撤 ===== */
-const undoingId = ref('');
-const LOG_ICON = { site: '🌐', cat: '📂', ad: '📢', app: '📱', import: '📥' };
-const LOG_KIND = { site: '网站', cat: '分类', ad: '广告', app: 'APP', import: '书签导入' };
+/* ===== 操作记录(服务端审计日志:谁 / 何时 / 对什么做了什么) ===== */
+const opLogs = ref([]);
+const opLogTotal = ref(0);
+const opLogPage = ref(1);
+const opLogLoading = ref(false);
+const opLogTarget = ref('');
+const opLogQuery = ref('');
+const opLogReverting = ref('');
+const opLogError = ref('');
+const opLogStats = reactive({ all: 0, today: 0, reverted: 0, byTarget: {} });
 
-function fmtTs(ts) {
-  const d = new Date(ts);
+const LOG_ACTION_LABEL = {
+  create: '新增', update: '修改', delete: '删除', reorder: '排序',
+  import: '导入', export: '导出', review: '审核', password: '改密', login: '登录',
+};
+const LOG_TARGET_LABEL = {
+  site: '网站', category: '分类', subcategory: '二级分类', ad: '广告', app: 'APP',
+  'app-category': 'APP 分类', 'app-subcategory': 'APP 二级分类', comment: '评论',
+  import: '数据导入', layout: '首页布局', 'comment-settings': '评论设置', auth: '账号',
+};
+const LOG_TARGET_ICON = {
+  site: '🌐', category: '📂', subcategory: '🏷️', ad: '📢', app: '📱',
+  'app-category': '🗂️', 'app-subcategory': '🏷️', comment: '💬',
+  import: '📥', layout: '🧩', 'comment-settings': '⚙️', auth: '🔑',
+};
+const LOG_FILTERS = [
+  { value: '', label: '全部', icon: '🗂️' },
+  { value: 'site', label: '网站', icon: '🌐' },
+  { value: 'category', label: '分类', icon: '📂' },
+  { value: 'app', label: 'APP', icon: '📱' },
+  { value: 'ad', label: '广告', icon: '📢' },
+  { value: 'comment', label: '评论', icon: '💬' },
+  { value: 'import', label: '导入导出', icon: '📥' },
+  { value: 'layout', label: '布局', icon: '🧩' },
+  { value: 'comment-settings', label: '设置', icon: '⚙️' },
+  { value: 'auth', label: '账号', icon: '🔑' },
+];
+
+function fmtLogTime(v) {
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return '';
   const p = (n) => String(n).padStart(2, '0');
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  const hm = `${p(d.getHours())}:${p(d.getMinutes())}`;
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return `今天 ${hm}`;
+  const yest = new Date(now);
+  yest.setDate(now.getDate() - 1);
+  if (d.toDateString() === yest.toDateString()) return `昨天 ${hm}`;
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${hm}`;
 }
 
-async function undoLog(rec) {
-  if (rec.undone || undoingId.value) return;
-  const what = rec.kind === 'import'
-    ? `本次导入新增的 ${rec.ids.length} 个网站${rec.catIds.length ? `、${rec.catIds.length} 个分类` : ''}`
-    : `「${rec.label}」`;
+// 展开某条日志的详细操作内容(接口、结果、IP、字段级变更)
+const logOpen = ref(new Set());
+function toggleLogDetail(r) {
+  const next = new Set(logOpen.value);
+  if (next.has(r._id)) next.delete(r._id);
+  else next.add(r._id);
+  logOpen.value = next;
+}
+// 行内只展示前两条变更,其余收进「详情」
+const logTopChanges = (r) => (Array.isArray(r.changes) ? r.changes.slice(0, 2) : []);
+const logMoreChanges = (r) => Math.max((r.changes?.length || 0) - 2, 0);
+// 变更已经完整表达时不再重复展示同一段说明
+function logShowNote(r) {
+  if (!r.detail) return false;
+  const list = Array.isArray(r.changes) ? r.changes : [];
+  if (!list.length) return true;
+  return list.some((c) => !String(r.detail).includes(`${c.label}:`));
+}
+
+async function loadOpLogs(reset = true) {
+  if (opLogLoading.value) return;
+  if (reset) opLogPage.value = 1;
+  opLogLoading.value = true;
+  try {
+    const r = await api.oplogs({
+      page: opLogPage.value,
+      limit: 30,
+      target: opLogTarget.value,
+      q: opLogQuery.value.trim(),
+    });
+    opLogs.value = reset ? r.items : [...opLogs.value, ...r.items];
+    opLogTotal.value = r.total;
+    opLogError.value = '';
+    Object.assign(opLogStats, r.stats || {});
+  } catch (e) {
+    // 后端未重启时接口还是 404,给出可执行的提示而不是空列表
+    opLogError.value = e.status === 404
+      ? '服务端还没加载操作日志接口,请重启 Node 服务(如 npm start)后再刷新本页'
+      : (e.message || '记录加载失败');
+  } finally {
+    opLogLoading.value = false;
+  }
+}
+
+function loadMoreOpLogs() {
+  if (opLogLoading.value || opLogs.value.length >= opLogTotal.value) return;
+  opLogPage.value += 1;
+  loadOpLogs(false);
+}
+
+// 输入关键词时防抖搜索
+let opLogSearchTimer = null;
+watch(opLogQuery, () => {
+  if (tab.value !== 'log') return;
+  clearTimeout(opLogSearchTimer);
+  opLogSearchTimer = setTimeout(() => loadOpLogs(true), 350);
+});
+
+function setOpLogTarget(value) {
+  if (opLogTarget.value === value) return;
+  opLogTarget.value = value;
+  loadOpLogs(true);
+}
+
+const REVERTABLE_TARGET = new Set([
+  'site', 'category', 'subcategory', 'ad', 'app', 'app-category', 'app-subcategory',
+]);
+function canRevert(rec) {
+  if (rec.reverted) return false;
+  if (rec.action === 'create') return REVERTABLE_TARGET.has(rec.target) && (rec.entityIds?.length || 0) > 0;
+  if (rec.action === 'import') return (rec.entityIds?.length || 0) > 0;
+  return false;
+}
+
+const REVERT_DELETE = {
+  site: (id) => api.deleteSite(id, true),
+  category: (id) => api.deleteCategory(id, true),
+  subcategory: (id) => api.deleteSubcategory(id, true),
+  ad: (id) => api.deleteAd(id, true),
+  app: (id) => api.deleteApp(id, true),
+  'app-category': (id) => api.deleteAppCategory(id, true),
+  'app-subcategory': (id) => api.deleteAppSubcategory(id, true),
+};
+
+async function revertOpLog(rec) {
+  if (!canRevert(rec) || opLogReverting.value) return;
+  const siteCount = rec.entityIds?.length || 0;
+  const catCount = rec.catIds?.length || 0;
+  const what = [
+    siteCount ? `${siteCount} 条新增数据` : '',
+    catCount ? `${catCount} 个新建分类` : '',
+  ].filter(Boolean).join('、') || '本次新增的数据';
   const ok = await confirmRef.value.confirm({
-    title: '回撤本次添加',
+    title: '回撤本次操作',
     message: `将删除${what},确定回撤吗?`,
     confirmText: '回撤',
     danger: true,
   });
   if (!ok) return;
-  undoingId.value = rec.id;
+
+  opLogReverting.value = rec._id;
   let failed = 0;
   const run = async (fn) => {
     try { await fn(); } catch { failed++; }
   };
   try {
-    if (rec.kind === 'site') {
-      for (const id of rec.ids) await run(() => api.deleteSite(id));
-    } else if (rec.kind === 'ad') {
-      for (const id of rec.ids) await run(() => api.deleteAd(id));
-    } else if (rec.kind === 'app') {
-      for (const id of rec.ids) await run(() => api.deleteApp(id));
-    } else if (rec.kind === 'cat') {
-      for (const id of rec.catIds) await run(() => api.deleteCategory(id));
-    } else if (rec.kind === 'import') {
-      for (const id of rec.ids) await run(() => api.deleteSite(id));
-      // 回撤后分类里若已有别人手动加的网站,就保留该分类,避免误删
-      for (const id of rec.catIds) {
+    if (rec.action === 'import') {
+      for (const id of rec.entityIds || []) await run(() => api.deleteSite(id, true));
+      // 分类里若还有别处加进来的网站就保留,避免误删
+      for (const id of rec.catIds || []) {
         const hasOther = store.sites.some(
-          (s) => (s.category?._id || s.category) === id && !rec.ids.includes(s._id)
+          (s) => String(s.category?._id || s.category) === id && !(rec.entityIds || []).includes(s._id)
         );
-        if (!hasOther) await run(() => api.deleteCategory(id));
+        if (!hasOther) await run(() => api.deleteCategory(id, true));
       }
+    } else {
+      const remove = REVERT_DELETE[rec.target];
+      if (remove) for (const id of rec.entityIds || []) await run(() => remove(id));
     }
-    markUndone(rec.id);
+    await api.markOplogReverted(rec._id);
+    rec.reverted = true;
     showToast(failed ? `已回撤(${failed} 项可能已被手动删除)` : '已回撤');
     await loadData(true);
+    await loadOpLogs(true);
+  } catch (e) {
+    showToast(e.message || '回撤失败');
   } finally {
-    undoingId.value = '';
+    opLogReverting.value = '';
   }
 }
 
-async function onClearLog() {
-  if (!(await confirmRef.value.confirm({
-    title: '清空记录',
-    message: '清空后这些添加记录将无法再回撤,确定清空吗?',
+async function onClearOpLogs() {
+  if (!opLogTotal.value) return;
+  const ok = await confirmRef.value.confirm({
+    title: '清空操作记录',
+    message: `共 ${opLogStats.all} 条记录,清空后无法恢复,确定清空吗?`,
     confirmText: '清空',
     danger: true,
-  }))) return;
-  clearLog();
-  showToast('记录已清空');
+  });
+  if (!ok) return;
+  try {
+    await api.clearOplogs();
+    opLogs.value = [];
+    opLogTotal.value = 0;
+    opLogPage.value = 1;
+    Object.assign(opLogStats, { all: 0, today: 0, reverted: 0, byTarget: {} });
+    showToast('记录已清空');
+  } catch (e) {
+    showToast(e.message || '清空失败');
+  }
+}
+
+/* ===== 数据可视化面板 ===== */
+// 所有统计都基于 store 现有数据实时计算,无需额外请求
+const heatOf = (s) => (s.views || 0) + (s.clicks || 0) * 2 + (s.likes || 0) * 5;
+
+const dashTotal = computed(() => ({
+  sites: store.sites.length,
+  categories: store.categories.length,
+  subcats: store.subcats.length,
+  apps: store.apps.length,
+  appCategories: store.appCategories.length,
+  ads: store.ads.length,
+}));
+const dashViews = computed(() => store.sites.reduce((n, s) => n + (s.views || 0), 0));
+const dashClicks = computed(() => store.sites.reduce((n, s) => n + (s.clicks || 0), 0));
+const dashLikes = computed(() => store.sites.reduce((n, s) => n + (s.likes || 0), 0));
+const dashHeat = computed(() => store.sites.reduce((n, s) => n + heatOf(s), 0));
+
+// 顶部核心指标卡
+const dashKpis = computed(() => [
+  { icon: '🌐', label: '网站总数', value: dashTotal.value.sites, bg: 'rgba(99,102,241,.14)', fg: '#6366f1', tip: '' },
+  { icon: '📱', label: 'APP 总数', value: dashTotal.value.apps, bg: 'rgba(34,197,94,.14)', fg: '#22c55e', tip: '' },
+  { icon: '👁️', label: '总浏览量', value: fmtK(dashViews.value), bg: 'rgba(245,158,11,.14)', fg: '#f59e0b', tip: '所有网站详情页浏览量合计' },
+  { icon: '🔥', label: '综合热度', value: fmtK(dashHeat.value), bg: 'rgba(236,72,153,.14)', fg: '#ec4899', tip: '浏览×1 + 跳转×2 + 点赞×5' },
+]);
+
+// 分类下网站数量(条形图)
+const dashCatSites = computed(() =>
+  store.categories
+    .map((c) => ({ name: c.name, icon: c.icon || '📁', n: store.sites.filter((s) => (s.category?._id || s.category) === c._id).length }))
+    .filter((c) => c.n > 0)
+    .sort((a, b) => b.n - a.n)
+    .slice(0, 8)
+);
+const dashCatMax = computed(() => Math.max(1, ...dashCatSites.value.map((c) => c.n)));
+
+// 各平台 APP 数量(环形图)
+const dashAppPlatform = computed(() => {
+  const ios = store.apps.filter((a) => a.platform === 'ios').length;
+  const android = store.apps.filter((a) => a.platform === 'android').length;
+  const both = store.apps.filter((a) => a.platform === 'both').length;
+  return [
+    { label: 'Android', n: android, color: '#22c55e' },
+    { label: 'iOS', n: ios, color: '#94a3b8' },
+    { label: '双平台', n: both, color: '#6366f1' },
+  ];
+});
+const dashAppPlatformTotal = computed(() => dashAppPlatform.value.reduce((n, p) => n + p.n, 0));
+
+// 热度 Top 站点(横向条形)
+const dashTopSites = computed(() =>
+  store.sites
+    .map((s) => ({ name: s.name, heat: heatOf(s), views: s.views || 0, clicks: s.clicks || 0, likes: s.likes || 0 }))
+    .sort((a, b) => b.heat - a.heat)
+    .slice(0, 8)
+    .filter((s) => s.heat > 0)
+);
+const dashTopMax = computed(() => Math.max(1, ...dashTopSites.value.map((s) => s.heat)));
+
+// 广告位分布
+const dashAdPos = computed(() => {
+  const labels = { banner: '横幅', inline: '区块间', sidebar: '侧栏', footer: '页脚', detail: '详情页', appinline: 'APP 区' };
+  const pos = {};
+  store.ads.forEach((a) => { pos[a.position] = (pos[a.position] || 0) + 1; });
+  return Object.entries(pos)
+    .map(([k, n]) => ({ label: labels[k] || k, n }))
+    .sort((a, b) => b.n - a.n);
+});
+const dashAdPosMax = computed(() => Math.max(1, ...dashAdPos.value.map((p) => p.n)));
+
+// 环形图路径(带圆角起点,科技感)
+function ringPath(r, frac) {
+  const cx = 54, cy = 54;
+  const full = 2 * Math.PI * r;
+  const len = Math.max(frac * full, 0.0001);
+  return `${full.toFixed(2)} ${len.toFixed(2)}`;
+}
+const dashRing = computed(() => {
+  const total = Math.max(dashAppPlatformTotal.value, 1);
+  let acc = 0;
+  return dashAppPlatform.value.map((p) => {
+    const from = acc / total;
+    acc += p.n;
+    return { ...p, from, to: acc / total };
+  });
+});
+
+// 仪表盘缩放函数:数值 -> 更易读
+function fmtK(n) {
+  if (n >= 10000) return `${(n / 10000).toFixed(1)}w`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
+}
+
+// 互动热度的构成分段条(浏览/跳转/点赞在综合热度中的占比)
+const dashHeatSegs = computed(() => {
+  const views = dashViews.value;
+  const clicks = dashClicks.value * 2;
+  const likes = dashLikes.value * 5;
+  const total = views + clicks + likes;
+  if (!total) return [];
+  const seg = (v, c, t) => ({ k: t, c, w: Math.max((v / total) * 100, v ? 2 : 0), t: `${t} ${fmtK(v)}` });
+  return [
+    seg(views, '#6366f1', '浏览'),
+    seg(clicks, '#22c55e', '跳转'),
+    seg(likes, '#f59e0b', '点赞'),
+  ].filter((s) => s.w > 0);
+});
+
+/* ===== WAP 移动端数据统计 ===== */
+const wapData = ref(null);
+const wapLoading = ref(false);
+const wapError = ref('');
+
+const WAP_DEVICE_LABEL = { mobile: '手机', tablet: '平板', desktop: '电脑' };
+const WAP_DEVICE_ICON = { mobile: '📱', tablet: '💻', desktop: '🖥️' };
+const WAP_DEVICE_COLOR = { mobile: '#6366f1', tablet: '#22c55e', desktop: '#f59e0b' };
+const WAP_ACTION_LABEL = { view: '浏览', click: '点击', like: '点赞', visit: '首页访问' };
+const WAP_ACTION_COLOR = { view: '#6366f1', click: '#22c55e', like: '#f59e0b', visit: '#ec4899' };
+
+async function loadWapStats() {
+  wapLoading.value = true;
+  wapError.value = '';
+  try {
+    wapData.value = await api.wapStats();
+  } catch (e) {
+    wapError.value = e.message || '加载失败';
+  } finally {
+    wapLoading.value = false;
+  }
+}
+async function clearWapStats() {
+  if (!wapData.value?.total) return;
+  const ok = await confirmRef.value.confirm({
+    title: '清空访问统计',
+    message: `共 ${wapData.value.total} 条访问统计,清空后无法恢复,确定清空吗?`,
+    confirmText: '清空',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await api.clearWapStats();
+    wapData.value = null;
+    showToast('访问统计已清空');
+  } catch (e) {
+    showToast(e.message || '清空失败');
+  }
+}
+
+const wapTotal = computed(() => wapData.value?.total || 0);
+const wapToday = computed(() => wapData.value?.today || 0);
+const wapDesktop = computed(() => wapData.value?.desktop || 0);
+const wapMobile = computed(() => wapData.value?.mobile || 0);
+const wapHome = computed(() => wapData.value?.home || 0);
+const wapByDevice = computed(() => wapData.value?.byDevice || {});
+const wapByOs = computed(() => wapData.value?.byOs || {});
+const wapByBrowser = computed(() => wapData.value?.byBrowser || {});
+const wapByAction = computed(() => wapData.value?.byAction || {});
+const wapTop = computed(() => wapData.value?.topTargets || []);
+const wapTrend = computed(() => wapData.value?.trend || []);
+
+// 归一化占比列表(取前若干,补「其他」)
+function wapShares(obj, top = 5) {
+  const entries = Object.entries(obj || {})
+    .filter(([, n]) => n > 0)
+    .sort((a, b) => b[1] - a[1]);
+  const total = entries.reduce((s, [, n]) => s + n, 0);
+  if (!total) return [];
+  const picked = entries.slice(0, top);
+  const pickedSum = picked.reduce((s, [, n]) => s + n, 0);
+  const out = picked.map(([k, n]) => ({ label: k || '未知', n, pct: Math.round((n / total) * 100) }));
+  if (entries.length > top) {
+    out.push({ label: '其他', n: total - pickedSum, pct: Math.round(((total - pickedSum) / total) * 100) });
+  }
+  return out;
+}
+const wapDeviceShares = computed(() => wapShares(wapByDevice.value, 3));
+const wapOsShares = computed(() => wapShares(wapByOs.value, 5));
+const wapBrowserShares = computed(() => wapShares(wapByBrowser.value, 5));
+const wapActionShares = computed(() => wapShares(wapByAction.value, 3));
+
+// 趋势图最大值
+const wapTrendMax = computed(() => Math.max(1, ...wapTrend.value.map((t) => t.n)));
+// 环形图:设备占比(手机 / 平板 / 电脑)
+const wapDeviceRing = computed(() => {
+  const total = Math.max(wapTotal.value, 1);
+  let acc = 0;
+  return wapDeviceShares.value.map((s) => {
+    const from = acc / total;
+    acc += s.n;
+    return { ...s, from, to: acc / total };
+  });
+});
+
+/* ===== 地区分布地图 ===== */
+const wapByProvince = computed(() => wapData.value?.byProvince || {});
+// 省份名 -> 用户数(归一化后),用于地图着色
+const wapProvinceMap = computed(() => {
+  const map = {};
+  for (const [name, n] of Object.entries(wapByProvince.value)) {
+    const full = normalizeProvince(name);
+    if (full) map[full] = (map[full] || 0) + n;
+  }
+  return map;
+});
+// 地图省份着色数据:每个省份 { name, d, n, hot }
+const wapMapProvinces = computed(() => {
+  const max = Math.max(1, ...Object.values(wapProvinceMap.value));
+  return chinaProvinces.map((p) => {
+    const n = wapProvinceMap.value[p.name] || 0;
+    return { ...p, n, level: n > 0 ? Math.max(1, Math.ceil((n / max) * 5)) : 0 };
+  });
+});
+// 地图省份标签:简称 + 标签坐标(用于 SVG 文字标注)
+const wapMapLabels = computed(() =>
+  chinaProvinces
+    .map((p) => {
+      const pt = PROVINCE_LABELS[p.name];
+      if (!pt) return null;
+      // 简称:去掉「省/市/自治区/特别行政区」等后缀
+      const short = p.name.replace(/(壮族自治区|回族自治区|维吾尔自治区|特别行政区|自治区|省|市)$/g, '');
+      return { name: p.name, short, x: pt.x, y: pt.y, n: wapProvinceMap.value[p.name] || 0 };
+    })
+    .filter(Boolean)
+);
+// 地区排行(省份 -> 用户数,降序,排除未知)
+const wapProvinceRank = computed(() =>
+  Object.entries(wapProvinceMap.value)
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, n]) => ({ name: name.replace(/(省|市|自治区|特别行政区)$/g, ''), n }))
+);
+// 地图最大用户数(用于热力分级提示)
+const wapProvinceMax = computed(() => Math.max(0, ...Object.values(wapProvinceMap.value)));
+// 未知地区用户数(内网/未解析 IP)
+const wapProvinceUnknown = computed(() => wapByProvince.value['未知'] || 0);
+// 地图唯一用户总数(所有省份之和,不含未知)
+const wapProvinceTotal = computed(() => Object.values(wapProvinceMap.value).reduce((s, n) => s + n, 0));
+
+// 省份详细构成(设备/系统/浏览器/动作),按归一化省份名索引,供地图悬停提示
+const wapByProvinceDetail = computed(() => {
+  const raw = wapData.value?.byProvinceDetail || {};
+  const map = {};
+  for (const [name, detail] of Object.entries(raw)) {
+    const full = normalizeProvince(name);
+    const key = full || name;
+    if (!map[key]) {
+      map[key] = { n: 0, devices: [], oss: [], browsers: [], actions: [] };
+    }
+    map[key].n += detail.n || 0;
+    // 合并分布(同名项累加)
+    const merge = (target, list) => {
+      for (const item of list || []) {
+        const found = target.find((t) => t.name === item.name);
+        if (found) found.n += item.n;
+        else target.push({ name: item.name, n: item.n });
+      }
+    };
+    merge(map[key].devices, detail.devices);
+    merge(map[key].oss, detail.oss);
+    merge(map[key].browsers, detail.browsers);
+    merge(map[key].actions, detail.actions);
+  }
+  // 各分布排序
+  for (const k of Object.keys(map)) {
+    const sortDesc = (a, b) => b.n - a.n;
+    map[k].devices.sort(sortDesc);
+    map[k].oss.sort(sortDesc);
+    map[k].browsers.sort(sortDesc);
+    map[k].actions.sort(sortDesc);
+  }
+  return map;
+});
+
+// 地图悬停提示框状态
+const wapTooltip = reactive({ show: false, x: 0, y: 0, name: '', n: 0, devices: [], oss: [], browsers: [], actions: [] });
+function onProvEnter(p, ev) {
+  const detail = wapByProvinceDetail.value[p.name] || { n: p.n || 0, devices: [], oss: [], browsers: [], actions: [] };
+  wapTooltip.show = true;
+  wapTooltip.name = p.name;
+  wapTooltip.n = p.n || 0;
+  wapTooltip.devices = detail.devices || [];
+  wapTooltip.oss = detail.oss || [];
+  wapTooltip.browsers = detail.browsers || [];
+  wapTooltip.actions = detail.actions || [];
+  moveTooltip(ev);
+}
+function moveTooltip(ev) {
+  // 相对 .wap-map-wrap 定位,跟随鼠标并做边界偏移(防止溢出)
+  const wrap = ev.currentTarget?.closest?.('.wap-map-wrap') || ev.currentTarget;
+  const wrapRect = wrap.getBoundingClientRect();
+  const tip = wrap.querySelector?.('.wap-tooltip');
+  const tipW = tip ? tip.offsetWidth : 200;
+  const tipH = tip ? tip.offsetHeight : 200;
+  let x = ev.clientX - wrapRect.left + 16;
+  let y = ev.clientY - wrapRect.top + 14;
+  // 右侧溢出 -> 翻到鼠标左侧
+  if (x + tipW > wrapRect.width - 4) x = ev.clientX - wrapRect.left - tipW - 16;
+  // 底部溢出 -> 翻到鼠标上方
+  if (y + tipH > wrapRect.height - 4) y = ev.clientY - wrapRect.top - tipH - 14;
+  if (x < 4) x = 4;
+  if (y < 4) y = 4;
+  wapTooltip.x = x;
+  wapTooltip.y = y;
+}
+function onProvLeave() {
+  wapTooltip.show = false;
+}
+// 省份详情弹窗状态
+const provModal = reactive({ show: false, name: '', short: '', n: 0, devices: [], oss: [], browsers: [], actions: [], level: 0 });
+function onProvClick(p) {
+  const detail = wapByProvinceDetail.value[p.name] || { n: p.n || 0, devices: [], oss: [], browsers: [], actions: [] };
+  provModal.show = true;
+  provModal.name = p.name;
+  provModal.short = p.name.replace(/(壮族自治区|回族自治区|维吾尔自治区|特别行政区|自治区|省|市)$/g, '');
+  provModal.n = p.n || 0;
+  provModal.level = p.level || 0;
+  provModal.devices = detail.devices || [];
+  provModal.oss = detail.oss || [];
+  provModal.browsers = detail.browsers || [];
+  provModal.actions = detail.actions || [];
+  wapTooltip.show = false;
+}
+function closeProvModal() {
+  provModal.show = false;
+}
+// 单个网站/APP 的访问地区分布弹窗
+const targetModal = reactive({ show: false, loading: false, name: '', kind: '', n: 0, byProvince: {}, byProvinceDetail: {}, detail: null, provinceMax: 0 });
+const targetProvinceMap = computed(() => {
+  const map = {};
+  for (const [name, n] of Object.entries(targetModal.byProvince || {})) {
+    const full = normalizeProvince(name);
+    if (full) map[full] = (map[full] || 0) + n;
+  }
+  return map;
+});
+const targetMapProvinces = computed(() => {
+  const max = Math.max(1, ...Object.values(targetProvinceMap.value));
+  return chinaProvinces.map((p) => {
+    const n = targetProvinceMap.value[p.name] || 0;
+    return { ...p, n, level: n > 0 ? Math.max(1, Math.ceil((n / max) * 5)) : 0 };
+  });
+});
+const targetProvinceTotal = computed(() => Object.values(targetProvinceMap.value).reduce((s, n) => s + n, 0));
+const targetProvinceMax = computed(() => Math.max(0, ...Object.values(targetProvinceMap.value)));
+// 站点详情弹窗的省份排行(降序,排除未知)
+const targetProvinceRank = computed(() =>
+  Object.entries(targetProvinceMap.value)
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, n]) => ({ name: name.replace(/(省|市|自治区|特别行政区)$/g, ''), full: name, n }))
+);
+// 站点详情弹窗:按省份拆分的详细构成(归一化省份名索引),供排序列表悬停信息
+const targetByProvinceDetail = computed(() => {
+  const raw = targetModal.byProvinceDetail || {};
+  const map = {};
+  for (const [name, detail] of Object.entries(raw)) {
+    const full = normalizeProvince(name);
+    const key = full || name;
+    if (!map[key]) map[key] = { n: 0, devices: [], oss: [], browsers: [], actions: [] };
+    map[key].n += detail.n || 0;
+    const merge = (target, list) => {
+      for (const item of list || []) {
+        const found = target.find((t) => t.name === item.name);
+        if (found) found.n += item.n;
+        else target.push({ name: item.name, n: item.n });
+      }
+    };
+    merge(map[key].devices, detail.devices);
+    merge(map[key].oss, detail.oss);
+    merge(map[key].browsers, detail.browsers);
+    merge(map[key].actions, detail.actions);
+  }
+  for (const k of Object.keys(map)) {
+    const sortDesc = (a, b) => b.n - a.n;
+    map[k].devices.sort(sortDesc);
+    map[k].oss.sort(sortDesc);
+    map[k].browsers.sort(sortDesc);
+    map[k].actions.sort(sortDesc);
+  }
+  return map;
+});
+async function onTopClick(t) {
+  targetModal.show = true;
+  targetModal.loading = true;
+  targetModal.name = t.name;
+  targetModal.kind = t.kind;
+  targetModal.n = t.n || 0;
+  targetModal.byProvince = {};
+  targetModal.byProvinceDetail = {};
+  targetModal.detail = null;
+  try {
+    const data = await api.wapTargetStats(t.id);
+    targetModal.byProvince = data.byProvince || {};
+    targetModal.byProvinceDetail = data.byProvinceDetail || {};
+    targetModal.detail = data.detail || null;
+    targetModal.n = data.total || t.n || 0;
+  } catch (e) {
+    showToast(e.message || '加载地区分布失败');
+  } finally {
+    targetModal.loading = false;
+  }
+}
+function closeTargetModal() {
+  targetModal.show = false;
+}
+// 站点详情弹窗:排序列表项悬停信息(省份设备/系统/浏览器/行为构成)
+const targetTooltip = reactive({ show: false, x: 0, y: 0, name: '', n: 0, devices: [], oss: [], browsers: [], actions: [] });
+function fillTargetTooltip(full, n) {
+  const detail = targetByProvinceDetail.value[full] || { n: n || 0, devices: [], oss: [], browsers: [], actions: [] };
+  targetTooltip.show = true;
+  targetTooltip.name = full;
+  targetTooltip.n = n || 0;
+  targetTooltip.devices = detail.devices || [];
+  targetTooltip.oss = detail.oss || [];
+  targetTooltip.browsers = detail.browsers || [];
+  targetTooltip.actions = detail.actions || [];
+}
+function onTargetRankEnter(item, ev) {
+  fillTargetTooltip(item.full, item.n);
+  moveTargetTooltip(ev);
+}
+// 地图省份悬停:直接显示该省信息(地图 + 排行列表共用同一 tooltip)
+function onTargetMapEnter(p, ev) {
+  fillTargetTooltip(p.name, p.n);
+  moveTargetTooltip(ev);
+}
+function moveTargetTooltip(ev) {
+  // 相对 .target-map-layout 定位,地图与右侧排行列表都能跟随鼠标
+  const host = ev.currentTarget?.closest?.('.target-map-layout') || ev.currentTarget;
+  const hostRect = host.getBoundingClientRect();
+  const tip = host.querySelector?.('.target-rank-tip');
+  const tipW = tip ? tip.offsetWidth : 220;
+  const tipH = tip ? tip.offsetHeight : 220;
+  let x = ev.clientX - hostRect.left + 14;
+  let y = ev.clientY - hostRect.top + 10;
+  if (x + tipW > hostRect.width - 4) x = ev.clientX - hostRect.left - tipW - 14;
+  if (y + tipH > hostRect.height - 4) y = ev.clientY - hostRect.top - tipH - 10;
+  if (x < 4) x = 4;
+  if (y < 4) y = 4;
+  targetTooltip.x = x;
+  targetTooltip.y = y;
+}
+function onTargetRankLeave() {
+  targetTooltip.show = false;
 }
 
 /* ===== 账号 ===== */
@@ -2225,7 +3281,7 @@ defineExpose({ openAddSite });
       </div>
 
       <div class="tabs">
-        <button v-for="t in [['sites','网站'],['cats','分类'],['ads','广告'],['apps','APP'],['comments','评论'],['import','导入'],['log','记录'],['account','账号']]" :key="t[0]"
+        <button v-for="t in [['sites','网站'],['cats','分类'],['ads','广告'],['apps','APP'],['media','影视'],['comments','评论'],['import','导入'],['log','记录'],['dash','统计'],['wap','WAP'],['account','账号']]" :key="t[0]"
           class="tab" :class="{ active: tab === t[0] }" @click="tab = t[0]">{{ t[1] }}</button>
       </div>
 
@@ -2276,18 +3332,19 @@ defineExpose({ openAddSite });
         </div>
       </div>
 
-      <!-- 分类:网站分类 + APP 分类 同页展示 -->
+      <!-- 分类:网站 / APP / 影视分类同页展示 -->
       <div v-if="tab === 'cats'" class="pane">
         <div class="pane-head bar-head">
-          <span class="hint bar-hint" title="网站分类与 APP 分类混排在一起,拖拽 ⋮⋮ 决定首页各区块的先后顺序;每行下方可维护二级分类">
-            网站分类 + APP 分类混排,拖拽 ⋮⋮ 决定首页区块顺序
+          <span class="hint bar-hint" title="网站、APP、影视分类混排在一起,拖拽 ⋮⋮ 决定首页各区块的先后顺序;每行下方可维护二级分类">
+            网站 + APP + 影视分类混排,拖拽 ⋮⋮ 决定首页区块顺序
           </span>
+          <button class="btn" @click="openAddMediaCat()">＋ 添加影视分类</button>
           <button class="btn primary bar-add" @click="openAddCat()">＋ 添加分类</button>
         </div>
         <div class="pane-body">
           <div class="list">
             <template v-for="s in homeSections" :key="s.key">
-              <div class="item" :class="[s.type === 'cat' ? 'cat-item' : 'app-cat-item', { dragging: draggingId === s.key }]"
+              <div class="item" :class="[s.type === 'cat' ? 'cat-item' : (s.type === 'mediacat' ? 'media-cat-item' : 'app-cat-item'), { dragging: draggingId === s.key }]"
                 data-drag-kind="layout" :data-drag-id="s.key"
                 @pointerdown="onRowPointerDown($event, 'layout', { _id: s.key })"
               >
@@ -2299,25 +3356,30 @@ defineExpose({ openAddSite });
                   </template>
                   <template v-else>
                     <img v-if="s.meta.icon" :src="s.meta.icon" alt="" referrerpolicy="no-referrer" />
-                    <template v-else>{{ s.meta.emoji || '📱' }}</template>
+                    <template v-else>{{ s.meta.emoji || (s.type === 'mediacat' ? '🎬' : '📱') }}</template>
                   </template>
                 </span>
                 <div class="meta">
                   <b>{{ s.type === 'cat' ? s.cat.name : s.name }}</b>
                   <span class="url">
                     <template v-if="s.type === 'cat'">{{ s.cat.description || '—' }}</template>
+                    <template v-else-if="s.type === 'mediacat'">
+                      {{ mediaCountOf(s.name) }} 部影视<template v-if="s.meta.description"> · {{ s.meta.description }}</template>
+                    </template>
                     <template v-else>
                       {{ appCountOf(s.name) }} 个 APP<template v-if="s.meta.description"> · {{ s.meta.description }}</template>
                     </template>
                   </span>
                 </div>
-                <span class="cnt-badge">{{ s.type === 'cat' ? `${s.cat.siteCount || 0} 个网站` : 'APP 分类' }}</span>
+                <span class="cnt-badge">
+                  {{ s.type === 'cat' ? `${s.cat.siteCount || 0} 个网站` : (s.type === 'mediacat' ? '影视分类' : 'APP 分类') }}
+                </span>
                 <div class="ops">
-                  <button class="btn small" @click="s.type === 'cat' ? openEditCat(s.cat) : openEditAppCat(s.meta)">
+                  <button class="btn small" @click="s.type === 'cat' ? openEditCat(s.cat) : (s.type === 'mediacat' ? openEditMediaCat(s.meta) : openEditAppCat(s.meta))">
                     {{ s.type === 'cat' ? '编辑' : (s.meta._id ? '编辑' : '登记/改名') }}
                   </button>
                   <button v-if="s.type === 'cat' || s.meta._id" class="btn small danger"
-                    @click="s.type === 'cat' ? removeCat(s.cat) : removeAppCat(s.meta)">删除</button>
+                    @click="s.type === 'cat' ? removeCat(s.cat) : (s.type === 'mediacat' ? removeMediaCat(s.meta) : removeAppCat(s.meta))">删除</button>
                 </div>
               </div>
 
@@ -2333,7 +3395,7 @@ defineExpose({ openAddSite });
                   </button>
                   <button class="sub-add" @click="openAddSub(s.cat)">＋ 添加二级分类</button>
                 </template>
-                <template v-else>
+                <template v-else-if="s.type === 'appcat'">
                   <button
                     v-for="sub in appSubPills(s.meta)" :key="sub.name" class="sub-pill"
                     :class="{ virtual: sub.virtual }"
@@ -2343,6 +3405,17 @@ defineExpose({ openAddSite });
                     {{ sub.name }}<i v-if="!sub.virtual" class="x" title="删除该二级分类" @click.stop="removeAppSub(sub, s.meta)">×</i>
                   </button>
                   <button class="sub-add" @click="openAddAppSub(s.meta)">＋ 添加二级分类</button>
+                </template>
+                <template v-else>
+                  <button
+                    v-for="sub in mediaSubPills(s.meta)" :key="sub.name" class="sub-pill"
+                    :class="{ virtual: sub.virtual }"
+                    :title="sub.virtual ? '尚未登记到目录(重启服务后自动登记)' : `点击重命名「${sub.name}」`"
+                    @click="openEditMediaSub(sub, s.meta)"
+                  >
+                    {{ sub.name }}<i v-if="!sub.virtual" class="x" title="删除该二级分类" @click.stop="removeMediaSub(sub, s.meta)">×</i>
+                  </button>
+                  <button class="sub-add" @click="openAddMediaSub(s.meta)">＋ 添加二级分类</button>
                 </template>
               </div>
             </template>
@@ -2440,41 +3513,87 @@ defineExpose({ openAddSite });
         </div>
       </div>
 
+      <!-- 影视分享 -->
+      <div v-if="tab === 'media'" class="pane">
+        <MediaAdmin ref="mediaAdminRef" />
+      </div>
+
       <!-- 评论管理 -->
       <div v-if="tab === 'comments'" class="pane">
         <div class="pane-head bar-head">
-          <span class="hint bar-hint">管理全站评论(含回复),可审核、删除不当内容</span>
-          <button
-            class="btn" :class="{ primary: cmOnlyPending }"
-            :disabled="!cmPendingCount"
-            @click="cmOnlyPending = !cmOnlyPending"
-          >待审核 {{ cmPendingCount }}</button>
+          <span class="hint bar-hint">管理全站评论(含回复),可审核、隐藏、删除不当内容</span>
+          <div class="cm-filters" role="group" aria-label="评论筛选">
+            <button type="button" class="btn" :class="{ primary: cmFilter === 'all' }" @click="cmFilter = 'all'">
+              全部 {{ comments.length }}
+            </button>
+            <button
+              type="button" class="btn" :class="{ primary: cmFilter === 'pending' }"
+              :disabled="!cmPendingCount"
+              @click="cmFilter = cmFilter === 'pending' ? 'all' : 'pending'"
+            >待审核 {{ cmPendingCount }}</button>
+            <button
+              v-if="cmHiddenCount"
+              type="button" class="btn" :class="{ primary: cmFilter === 'hidden' }"
+              @click="cmFilter = cmFilter === 'hidden' ? 'all' : 'hidden'"
+            >已隐藏 {{ cmHiddenCount }}</button>
+          </div>
           <button class="btn" @click="openCommentSettings">⚙ 设置</button>
           <button class="btn bar-add" @click="loadComments">↻ 刷新</button>
         </div>
         <div class="pane-body">
           <div v-if="commentsLoading" class="cm-loading">评论加载中…</div>
-          <div v-else-if="!comments.length" class="empty">暂无评论</div>
-          <div v-else-if="!cmVisible.length" class="empty">没有待审核的评论</div>
+          <div v-else-if="!cmVisible.length" class="empty">{{ cmEmptyText }}</div>
           <div v-else class="cm-list">
-            <div v-for="c in cmVisible" :key="c._id" class="cm-row" :class="{ 'cm-pending': c.status === 'pending' }">
+            <div v-for="c in cmVisible" :key="c._id" class="cm-row" :class="{ 'cm-pending': c.status === 'pending', 'cm-hidden': c.status === 'hidden' }">
               <div class="cm-main">
                 <div class="cm-meta">
-                  <span class="cm-target">{{ c.targetType === 'site' ? '网站' : 'APP' }} · {{ c.targetName }}</span>
+                  <span class="cm-target">{{ c.targetType === 'site' ? '网站' : (c.targetType === 'media' ? '影视' : 'APP') }} · {{ c.targetName }}</span>
                   <span class="cm-author">{{ c.author }}</span>
                   <span v-if="c.replyTo" class="cm-reply">回复 @{{ c.replyTo }}</span>
                   <span v-if="c.isAdmin" class="cm-admin">管理员</span>
                   <span v-if="c.status === 'pending'" class="cm-pending-badge">待审核</span>
+                  <span v-if="c.status === 'hidden'" class="cm-hidden-badge">已隐藏</span>
+                  <span
+                    v-if="c.status === 'approved' && c.restoredAt"
+                    class="cm-restored-badge"
+                    :title="cmRestoredTitle(c)"
+                  >已恢复显示</span>
+                  <span class="cm-likes" :class="{ hot: (c.likes || 0) > 0 }" :title="`被点赞 ${c.likes || 0} 次`">
+                    👍 {{ c.likes || 0 }}
+                  </span>
                   <span v-if="c.email" class="cm-email" :title="c.email">✉ {{ c.email }}</span>
-                  <span v-if="c.ip" class="cm-ip" :title="c.ip">IP {{ c.ip }}</span>
                   <span class="cm-time">{{ commentTime(c.createdAt) }}</span>
                 </div>
                 <p class="cm-content">{{ c.content }}</p>
+                <div class="cm-env">
+                  <template v-if="c.device || c.browser || c.ip">
+                    <span class="cm-chip cm-chip-dev">{{ cmDeviceIcon(c) }} {{ c.device || '未知设备' }}</span>
+                    <span v-if="c.os" class="cm-chip">{{ c.os }}</span>
+                    <span v-if="c.browser" class="cm-chip">{{ c.browser }}</span>
+                    <span v-if="c.ip" class="cm-chip cm-chip-ip" :title="`IP ${c.ip}`">
+                      🌐 {{ c.ip }}<em v-if="c.ipGeo"> · {{ c.ipGeo }}</em>
+                    </span>
+                  </template>
+                  <span v-else class="cm-chip cm-chip-off">环境未记录</span>
+                  <button
+                    v-if="c.ua || c.referer || c.screen || c.lang || c.visitorId"
+                    type="button" class="cm-env-more"
+                    @click="toggleCmEnv(c._id)"
+                  >{{ cmEnvOpen[c._id] ? '收起' : '详情' }}</button>
+                </div>
+                <dl v-if="cmEnvOpen[c._id]" class="cm-env-detail">
+                  <div><dt>浏览器标识</dt><dd class="cm-mono">{{ c.ua || '未记录' }}</dd></div>
+                  <div><dt>访问页面</dt><dd class="cm-mono">{{ cmReferer(c.referer) }}</dd></div>
+                  <div><dt>屏幕 / 语言</dt><dd>{{ c.screen || '未记录' }} · {{ c.lang || '未记录' }}</dd></div>
+                  <div><dt>访客标识</dt><dd class="cm-mono">{{ c.visitorId || '未记录' }}</dd></div>
+                </dl>
               </div>
               <div class="cm-ops">
                 <button v-if="c.status === 'pending'" class="btn small primary" @click="approveComment(c)">通过</button>
                 <button v-if="c.status === 'pending'" class="btn small" @click="rejectComment(c)">驳回</button>
-                <button v-else class="btn danger small" @click="deleteComment(c)">删除</button>
+                <button v-if="c.status === 'hidden'" class="btn small primary" @click="restoreComment(c)">恢复显示</button>
+                <button v-if="c.status === 'approved'" class="btn small" @click="hideComment(c)">隐藏</button>
+                <button class="btn danger small" @click="deleteComment(c)">删除</button>
               </div>
             </div>
           </div>
@@ -2483,25 +3602,184 @@ defineExpose({ openAddSite });
 
       <!-- 导入 -->
       <div v-if="tab === 'import'" class="pane">
-        <div class="pane-head bar-head imp-head">
-          <span class="hint bar-hint" :title="importPreview
-            ? `${importFileName} · ${importPreview.groups.length} 个分类 · ${importPreview.totalSites} 条书签 · 可导入 ${importPreview.totalNew} 条${importPreview.totalDup ? ` · 重复跳过 ${importPreview.totalDup} 条` : ''}`
-            : '从浏览器导出书签(书签管理器 → 导出书签 → HTML 文件)。选择文件后先解析出预览,确认无误再点击导入才会写入数据库;已存在的链接会自动跳过。'">
-            <template v-if="importPreview">
-              <b class="imp-file">{{ importFileName }}</b>
-              · {{ importPreview.groups.length }} 个分类 · {{ importPreview.totalSites }} 条书签
-              · <em class="imp-new">可导入 {{ importPreview.totalNew }} 条</em>
-              · 已选 {{ selectedCount }} 条<template v-if="importPreview.totalDup"> · <em class="imp-dup">重复跳过 {{ importPreview.totalDup }} 条</em></template>
-            </template>
-            <template v-else>从浏览器导出书签(书签管理器 → 导出书签 → HTML 文件)。选择文件后先解析出预览,确认无误再点击导入才会写入数据库;已存在的链接会自动跳过。</template>
-          </span>
-          <label class="btn primary filebtn bar-add" :class="{ disabled: importing || !!clearingCat }">
+        <div class="pane-head imp-head">
+          <!-- 两块模块用子标签切换,避免纵向堆叠把书签预览挤到折叠区 -->
+          <div class="imp-switch" role="tablist" aria-label="导入方式">
+            <button
+              type="button" role="tab" class="imp-switch-btn"
+              :class="{ active: importView === 'bookmark' }"
+              :aria-selected="importView === 'bookmark'"
+              @click="importView = 'bookmark'"
+            >
+              <span class="imp-switch-ico">🔖</span>
+              <span class="imp-switch-text"><b>书签导入</b><small>浏览器 HTML</small></span>
+            </button>
+            <button
+              type="button" role="tab" class="imp-switch-btn"
+              :class="{ active: importView === 'backup' }"
+              :aria-selected="importView === 'backup'"
+              @click="importView = 'backup'"
+            >
+              <span class="imp-switch-ico">🗂️</span>
+              <span class="imp-switch-text"><b>数据备份</b><small>JSON 导出 / 恢复</small></span>
+              <i v-if="exportTask.open" class="imp-switch-dot" :class="{ ready: exportTask.status === 'ready' }" aria-hidden="true"></i>
+            </button>
+          </div>
+          <label
+            v-if="importView === 'bookmark'"
+            class="btn primary filebtn imp-head-act" :class="{ disabled: importing || !!clearingCat }"
+          >
             {{ importing ? '导入中…' : (importPreview ? '重新选择文件' : '选择书签 HTML 文件') }}
             <input type="file" accept=".html,.htm" hidden :disabled="importing" @change="onPickFile" />
           </label>
+          <span v-else class="io-format imp-head-act">JSON</span>
         </div>
-        <div class="pane-body">
+        <!-- 书签导入:提示行(不用 title 原生提示,避免浮层遮挡标签页) -->
+        <p v-if="importView === 'bookmark'" class="imp-tip">
+          <template v-if="importPreview">
+            <b class="imp-file">{{ importFileName }}</b>
+            · {{ importPreview.groups.length }} 个分类 · {{ importPreview.totalSites }} 条书签
+            · <em class="imp-new">可导入 {{ importPreview.totalNew }} 条</em>
+            · 已选 {{ selectedCount }} 条<template v-if="importPreview.totalDup"> · <em class="imp-dup">重复跳过 {{ importPreview.totalDup }} 条</em></template>
+            <template v-if="importPreview.skippedSites"> · <em class="imp-warn" title="受「最多 60 个分类 / 每分类 120 条」限制,这些书签本次不会导入">超出上限略过 {{ importPreview.skippedCats ? `${importPreview.skippedCats} 个分类 / ` : '' }}{{ importPreview.skippedSites }} 条</em></template>
+          </template>
+          <template v-else>从浏览器导出书签(书签管理器 → 导出书签 → HTML 文件)。选择文件后先解析出预览,确认无误再点击导入才会写入数据库;已存在的链接会自动跳过。</template>
+        </p>
+        <!-- 数据备份(JSON):网站 / APP / 广告 的导出与导入 -->
+        <div v-if="importView === 'backup'" class="pane-body imp-backup">
+          <p class="imp-tip">导出为 JSON 文件留存备份,或导入到其它 NavHub 环境;导出生成后需确认才会下载。</p>
+          <div class="io-grid">
+            <section class="io-card">
+              <div class="io-card-head">
+                <span class="io-card-icon down">⬇️</span>
+                <div>
+                  <b>导出备份</b>
+                  <small>生成后需确认才会下载</small>
+                </div>
+              </div>
+              <div class="export-list">
+                <button
+                  v-for="item in exportKinds" :key="item.value" type="button"
+                  class="export-item" @click="exportData(item.value)"
+                >
+                  <span class="export-emoji">{{ item.icon }}</span>
+                  <span class="export-text">
+                    <b>{{ item.label }}</b>
+                    <small>{{ item.desc }}</small>
+                  </span>
+                  <span class="export-arrow">↓</span>
+                </button>
+              </div>
+            </section>
+
+            <section class="io-card">
+              <div class="io-card-head">
+                <span class="io-card-icon up">⬆️</span>
+                <div>
+                  <b>导入恢复</b>
+                  <small>自动识别类型,先预览再写入</small>
+                </div>
+              </div>
+              <label class="io-drop" :class="{ disabled: jsonImporting }">
+                <input type="file" accept=".json,application/json" hidden :disabled="jsonImporting" @change="onImportJsonFile" />
+                <span class="io-drop-icon">{{ jsonImport.file ? '📄' : '📥' }}</span>
+                <span class="io-drop-text">
+                  <b>{{ jsonImport.file || '选择 JSON 备份文件' }}</b>
+                  <small>{{ jsonImporting ? '正在导入…' : '点击选择,或使用浏览器拖入文件' }}</small>
+                </span>
+              </label>
+              <div v-if="jsonImport.kind" class="io-import-confirm">
+                <div class="io-file-meta">
+                  <span class="io-chip">{{ KIND_LABEL[jsonImport.kind] }}</span>
+                  <span>{{ jsonImport.count }} 条数据</span>
+                  <span class="io-file-name" :title="jsonImport.file">{{ jsonImport.file }}</span>
+                </div>
+                <div class="io-mode-row">
+                  <span class="io-mode-label">导入模式</span>
+                  <SelectMenu v-model="jsonImport.mode" :options="jsonModeOptions" style="width: 210px" />
+                  <button type="button" class="btn primary" :disabled="jsonImporting" @click="runJsonImport">
+                    {{ jsonImporting ? '导入中…' : '执行导入' }}
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <div class="io-steps">
+            <span class="io-step"><i>1</i>选择导出类型</span>
+            <span class="io-step"><i>2</i>查看生成进度</span>
+            <span class="io-step"><i>3</i>确认后自动下载</span>
+          </div>
+
+          <!-- 导出进度:内嵌在备份页空白区,生成完成后确认才下载 -->
+          <div v-if="exportTask.open" ref="exportDockRef" class="export-dock">
+            <div
+              class="export-ring"
+              :class="{
+                busy: exportTask.status === 'preparing' || exportTask.status === 'streaming',
+                error: exportTask.status === 'error',
+              }"
+            >
+              <svg viewBox="0 0 100 100" aria-hidden="true">
+                <circle class="ring-track" cx="50" cy="50" r="42"></circle>
+                <circle
+                  class="ring-bar" cx="50" cy="50" r="42"
+                  stroke-dasharray="264"
+                  :stroke-dashoffset="264 * (1 - exportTask.progress / 100)"
+                ></circle>
+              </svg>
+              <span class="ring-pct">{{ exportTask.progress }}<small>%</small></span>
+            </div>
+            <div class="export-dock-info">
+              <div class="export-dock-title">
+                <span>{{ exportTask.icon || '📦' }}</span>
+                <b>{{ exportTask.label || '正在生成备份' }}</b>
+                <span class="export-stage" :class="exportTask.status">{{ exportStageText }}</span>
+              </div>
+              <p class="export-msg">{{ exportTask.message }}</p>
+              <span class="export-file" :title="exportTask.fileName">
+                {{ exportTask.fileName }}
+                <em v-if="exportTask.total"> · {{ humanSize(exportTask.loaded) }} / {{ humanSize(exportTask.total) }}</em>
+              </span>
+            </div>
+            <!-- 数据统计:网站 / 分类 / APP / 广告 的现有数量 -->
+            <div class="export-stats">
+              <span v-for="st in dataStats" :key="st.key" class="export-stat" :title="`当前共 ${st.value} 个${st.label}`">
+                <span class="export-stat-ico">{{ st.icon }}</span>
+                <b>{{ st.value }}</b>
+                <small>{{ st.label }}</small>
+              </span>
+            </div>
+            <div class="export-dock-foot">
+              <button type="button" class="btn small" @click="closeExportTask">
+                {{ exportTask.status === 'preparing' || exportTask.status === 'streaming' ? '取消' : '关闭' }}
+              </button>
+              <button v-if="exportTask.status === 'ready'" type="button" class="btn small primary" @click="confirmExportDownload">确认下载 ↓</button>
+              <button v-else-if="exportTask.status === 'error'" type="button" class="btn small primary" @click="exportData(exportTask.kind)">重试</button>
+              <button v-else type="button" class="btn small primary disabled" disabled>生成中…</button>
+            </div>
+          </div>
+          <div v-else class="export-slot">
+            <span class="export-slot-ico">📦</span>
+            <div class="export-slot-main">
+              <b>选择上方任一导出类型后,生成进度会显示在这里</b>
+              <span class="export-slot-hint">
+                当前数据:<template v-for="(st, i) in dataStats" :key="st.key">{{ i ? ' · ' : '' }}{{ st.label }} {{ st.value }} 个</template>
+              </span>
+            </div>
+          </div>
+          <p v-if="jsonImportResult" class="ok io-result">{{ jsonImportResult }}</p>
+        </div>
+
+        <div v-if="importView === 'bookmark'" class="pane-body">
           <p v-if="importResult" class="ok">{{ importResult }}</p>
+
+          <!-- 未选择文件时的引导,避免大块空白 -->
+          <div v-if="!importPreview" class="io-empty">
+            <span class="io-empty-icon">🔖</span>
+            <b>还没有选择书签文件</b>
+            <span>在上方选择浏览器导出的书签 HTML,解析后可逐项勾选导入,确认前不会写入数据库</span>
+          </div>
 
           <!-- 解析预览:确认前不会写库 -->
           <template v-if="importPreview">
@@ -2521,7 +3799,10 @@ defineExpose({ openAddSite });
                   <span class="imp-caret">{{ isExpanded(g.name) ? '▾' : '▸' }}</span>
                   <span class="imp-ico">📂</span>
                   <div class="meta">
-                    <b>{{ g.name }}</b>
+                    <b>
+                      {{ g.name }}
+                      <span v-if="g.uncategorized" class="imp-tag" title="这些书签在浏览器里直接挂在书签栏/根目录,没有归属文件夹">无文件夹</span>
+                    </b>
                     <span class="url">
                       <em class="imp-new">{{ g.newCount }} 条可导入</em>
                       <em v-if="g.dupCount" class="imp-dup"> · {{ g.dupCount }} 条重复</em>
@@ -2584,33 +3865,667 @@ defineExpose({ openAddSite });
         </div>
       </div>
 
-      <!-- 记录 -->
-      <div v-if="tab === 'log'" class="pane">
-        <div class="pane-head bar-head">
-          <span class="hint bar-hint" title="记录管理面板里的每次新增操作,可一键回撤(删除当次新增的数据)">
-            记录每次新增(网站 / 分类 / 广告 / 书签导入),可一键回撤
-          </span>
-          <button class="btn bar-add" :disabled="!oplog.length" @click="onClearLog">清空记录</button>
+      <!-- 记录:所有管理员操作日志(统计与筛选固定,只有下方日志列表滚动) -->
+      <div v-if="tab === 'log'" class="pane log-pane">
+        <div class="pane-head bar-head log-head">
+          <span class="hint bar-hint">记录所有管理员操作:新增 / 修改 / 删除 / 排序 / 导入导出 / 登录,点「详情」可看接口与字段级变更</span>
+          <div class="log-head-act">
+            <button class="btn small" :disabled="opLogLoading" @click="loadOpLogs(true)">刷新</button>
+            <button class="btn small danger" :disabled="!opLogTotal || opLogLoading" @click="onClearOpLogs">清空记录</button>
+          </div>
         </div>
-        <div class="pane-body">
-          <div v-if="!oplog.length" class="empty">还没有添加记录</div>
-          <div v-else class="list">
-            <div v-for="r in oplog" :key="r.id" class="item log-row" :class="{ undone: r.undone }">
-              <span class="log-ico">{{ LOG_ICON[r.kind] || '•' }}</span>
-              <div class="meta">
-                <b>{{ r.label }}</b>
-                <span class="url">{{ LOG_KIND[r.kind] }} · {{ r.detail }} · {{ fmtTs(r.ts) }}</span>
-              </div>
-              <span v-if="r.undone" class="cnt-badge">已回撤</span>
-              <button v-else class="btn small danger" :disabled="!!undoingId" @click="undoLog(r)">
-                {{ undoingId === r.id ? '回撤中…' : '回撤' }}
+
+        <div class="log-fixed">
+          <div class="log-sum">
+            <div class="log-stat"><b>{{ opLogStats.all }}</b><span>累计操作</span></div>
+            <div class="log-stat"><b>{{ opLogStats.today }}</b><span>今日操作</span></div>
+            <div class="log-stat"><b>{{ opLogStats.reverted }}</b><span>已回撤</span></div>
+            <div class="log-stat wide"><b>{{ store.username || '管理员' }}</b><span>当前操作人</span></div>
+          </div>
+
+          <div class="log-toolbar">
+            <div class="log-chips">
+              <button v-for="f in LOG_FILTERS" :key="f.value" type="button" class="log-chip"
+                :class="{ active: opLogTarget === f.value }" @click="setOpLogTarget(f.value)">
+                <span>{{ f.icon }}</span>{{ f.label }}
+                <em v-if="f.value && opLogStats.byTarget?.[f.value]">{{ opLogStats.byTarget[f.value] }}</em>
               </button>
+            </div>
+            <div class="log-tools">
+              <span class="log-count">
+                共 <b>{{ opLogTotal }}</b> 条{{ opLogTarget || opLogQuery ? '(已筛选)' : '' }}
+              </span>
+              <input v-model="opLogQuery" class="log-search" type="search" placeholder="搜索对象 / 说明 / 操作人" />
+            </div>
+          </div>
+        </div>
+
+        <div class="log-scroll">
+          <div v-if="opLogLoading && !opLogs.length" class="log-skeleton">加载中…</div>
+          <div v-else-if="opLogError" class="log-empty">
+            <span class="log-empty-ico">⚠️</span>
+            <b>操作日志暂不可用</b>
+            <span>{{ opLogError }}</span>
+          </div>
+          <div v-else-if="!opLogs.length" class="log-empty">
+            <span class="log-empty-ico">🧾</span>
+            <b>{{ opLogTarget || opLogQuery ? '没有匹配的操作记录' : '还没有操作记录' }}</b>
+            <span>
+              {{ opLogTarget || opLogQuery
+                ? '换个类型或关键词试试'
+                : '在网站 / 分类 / APP / 广告等标签页里的新增、修改、删除都会记录在这里' }}
+            </span>
+          </div>
+          <div v-else class="list log-list">
+            <div v-for="r in opLogs" :key="r._id" class="item log-row"
+              :class="{ undone: r.reverted, open: logOpen.has(r._id) }">
+              <span class="log-ico">{{ LOG_TARGET_ICON[r.target] || '•' }}</span>
+              <div class="meta">
+                <b>
+                  <em class="log-act" :class="'a-' + r.action">{{ LOG_ACTION_LABEL[r.action] || r.action }}</em>
+                  {{ LOG_TARGET_LABEL[r.target] || r.target }}<template v-if="r.label"> · {{ r.label }}</template>
+                  <span v-if="r.changes && r.changes.length" class="log-num">{{ r.changes.length }} 项变更</span>
+                </b>
+                <div v-if="logTopChanges(r).length" class="log-diff">
+                  <span v-for="(c, i) in logTopChanges(r)" :key="i" class="log-diff-item">
+                    <em>{{ c.label }}</em>
+                    <s>{{ c.from }}</s><i class="ar">→</i><span class="v">{{ c.to }}</span>
+                  </span>
+                  <span v-if="logMoreChanges(r)" class="log-diff-more">+{{ logMoreChanges(r) }}</span>
+                </div>
+                <span class="url">
+                  <template v-if="r.detail && !(r.changes && r.changes.length)">{{ r.detail }} · </template>{{ fmtLogTime(r.at) }} · {{ r.username || '管理员' }}
+                </span>
+              </div>
+              <div class="log-side">
+                <span v-if="r.reverted" class="cnt-badge">已回撤</span>
+                <button v-else-if="canRevert(r)" class="btn small danger" :disabled="!!opLogReverting" @click="revertOpLog(r)">
+                  {{ opLogReverting === r._id ? '回撤中…' : '回撤' }}
+                </button>
+                <button type="button" class="btn small log-more-btn" @click="toggleLogDetail(r)">
+                  {{ logOpen.has(r._id) ? '收起' : '详情' }}
+                </button>
+              </div>
+              <div v-if="logOpen.has(r._id)" class="log-detail">
+                <div class="log-detail-line">
+                  <span>接口</span>
+                  <code>{{ r.method || '—' }} {{ r.path || '—' }}</code>
+                </div>
+                <div class="log-detail-line">
+                  <span>结果</span>
+                  <code>{{ r.status ? `HTTP ${r.status}` : '成功' }}</code>
+                </div>
+                <div v-if="r.ip" class="log-detail-line">
+                  <span>来源 IP</span>
+                  <code>{{ r.ip }}</code>
+                </div>
+                <div v-if="logShowNote(r)" class="log-detail-line">
+                  <span>说明</span>
+                  <code>{{ r.detail }}</code>
+                </div>
+                <div v-if="r.changes && r.changes.length" class="log-change-list">
+                  <div v-for="(c, i) in r.changes" :key="i" class="log-change">
+                    <span class="log-change-k">{{ c.label }}</span>
+                    <span class="log-change-v old">{{ c.from }}</span>
+                    <span class="log-change-ar">→</span>
+                    <span class="log-change-v new">{{ c.to }}</span>
+                  </div>
+                </div>
+                <div v-else class="log-detail-none">该操作没有字段级变更记录</div>
+              </div>
+            </div>
+          </div>
+
+          <button v-if="opLogs.length && opLogs.length < opLogTotal" type="button" class="btn log-more"
+            :disabled="opLogLoading" @click="loadMoreOpLogs">
+            {{ opLogLoading ? '加载中…' : `加载更多(${opLogTotal - opLogs.length})` }}
+          </button>
+        </div>
+      </div>
+
+      <!-- 账号 -->
+      <div v-if="tab === 'dash'" class="pane dash-pane">
+        <div class="pane-head bar-head">
+          <span class="hint bar-hint">实时统计全站数据:内容规模、热度、分类分布与平台构成,数据随管理操作实时更新</span>
+          <button class="btn small" @click="loadData(true)">↻ 刷新</button>
+        </div>
+        <div class="pane-body dash-body">
+          <!-- 核心指标卡 -->
+          <div class="dash-kpis">
+            <div class="dash-kpi" v-for="k in dashKpis" :key="k.label">
+              <span class="dash-kpi-ico" :style="{ background: k.bg, color: k.fg }">{{ k.icon }}</span>
+              <div class="dash-kpi-meta">
+                <b>{{ k.value }}</b>
+                <span>{{ k.label }}</span>
+              </div>
+              <i class="dash-kpi-tip" v-if="k.tip" :title="k.tip">{{ k.tip }}</i>
+            </div>
+          </div>
+
+          <div class="dash-grid">
+            <!-- 热度 Top 站点 -->
+            <div class="dash-card">
+              <h4 class="dash-title">🔥 热度排行</h4>
+              <div v-if="!dashTopSites.length" class="dash-empty">暂无热度数据,站点被访问后这里会亮起来</div>
+              <div v-else class="dash-hbars">
+                <div v-for="s in dashTopSites" :key="s.name" class="dash-hbar">
+                  <span class="dash-hbar-name" :title="s.name">{{ s.name }}</span>
+                  <span class="dash-hbar-track">
+                    <i :style="{ width: (s.heat / dashTopMax * 100).toFixed(1) + '%' }"></i>
+                  </span>
+                  <span class="dash-hbar-val">{{ fmtK(s.heat) }}</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 分类站点分布 -->
+            <div class="dash-card">
+              <h4 class="dash-title">📂 分类站点分布</h4>
+              <div v-if="!dashCatSites.length" class="dash-empty">还没有分类下的站点</div>
+              <div v-else class="dash-hbars">
+                <div v-for="c in dashCatSites" :key="c.name" class="dash-hbar">
+                  <span class="dash-hbar-name" :title="c.name">{{ c.icon }} {{ c.name }}</span>
+                  <span class="dash-hbar-track">
+                    <i :style="{ width: (c.n / dashCatMax * 100).toFixed(1) + '%' }"></i>
+                  </span>
+                  <span class="dash-hbar-val">{{ c.n }}</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- APP 平台环形图 -->
+            <div class="dash-card dash-ring-card">
+              <h4 class="dash-title">📱 APP 平台构成</h4>
+              <div v-if="!dashAppPlatformTotal" class="dash-empty">暂无 APP</div>
+              <div v-else class="dash-ring-wrap">
+                <svg viewBox="0 0 120 120" class="dash-ring">
+                  <defs>
+                    <linearGradient id="dashGrad" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stop-color="var(--accent)"/><stop offset="100%" stop-color="var(--accent-2)"/>
+                    </linearGradient>
+                  </defs>
+                  <circle cx="60" cy="60" r="46" fill="none" stroke="var(--bg-soft)" stroke-width="12"/>
+                  <circle v-for="(seg, i) in dashRing" :key="seg.label" cx="60" cy="60" r="46" fill="none"
+                    :stroke="seg.color" stroke-width="12" stroke-linecap="round"
+                    :stroke-dasharray="ringPath(46, seg.to - seg.from)"
+                    :stroke-dashoffset="-(seg.from * 2 * Math.PI * 46)"
+                    :style="{ transform: 'rotate(-90deg)', transformOrigin: 'center' }"/>
+                  <text x="60" y="56" text-anchor="middle" class="dash-ring-num">{{ dashAppPlatformTotal }}</text>
+                  <text x="60" y="72" text-anchor="middle" class="dash-ring-lab">APP</text>
+                </svg>
+                <div class="dash-legend">
+                  <div v-for="seg in dashAppPlatform" :key="seg.label" class="dash-legend-item">
+                    <i :style="{ background: seg.color }"></i>
+                    <span>{{ seg.label }}</span>
+                    <b>{{ seg.n }}</b>
+                    <em>{{ Math.round(seg.n / dashAppPlatformTotal * 100) }}%</em>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 广告位分布 -->
+            <div class="dash-card">
+              <h4 class="dash-title">📢 广告位分布</h4>
+              <div v-if="!dashAdPos.length" class="dash-empty">暂无广告</div>
+              <div v-else class="dash-hbars">
+                <div v-for="p in dashAdPos" :key="p.label" class="dash-hbar">
+                  <span class="dash-hbar-name">{{ p.label }}</span>
+                  <span class="dash-hbar-track">
+                    <i :style="{ width: (p.n / dashAdPosMax * 100).toFixed(1) + '%' }"></i>
+                  </span>
+                  <span class="dash-hbar-val">{{ p.n }}</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 互动数据汇总 -->
+            <div class="dash-card">
+              <h4 class="dash-title">💬 互动热度</h4>
+              <div class="dash-metrics">
+                <div class="dash-metric">
+                  <span class="dash-metric-dot" style="background:#6366f1"></span>
+                  <div><b>{{ fmtK(dashViews) }}</b><span>浏览</span></div>
+                </div>
+                <div class="dash-metric">
+                  <span class="dash-metric-dot" style="background:#22c55e"></span>
+                  <div><b>{{ fmtK(dashClicks) }}</b><span>跳转访问</span></div>
+                </div>
+                <div class="dash-metric">
+                  <span class="dash-metric-dot" style="background:#f59e0b"></span>
+                  <div><b>{{ fmtK(dashLikes) }}</b><span>点赞</span></div>
+                </div>
+                <div class="dash-metric">
+                  <span class="dash-metric-dot" style="background:#ec4899"></span>
+                  <div><b>{{ fmtK(dashHeat) }}</b><span>综合热度</span></div>
+                </div>
+              </div>
+              <div class="dash-heat-bar">
+                <i v-for="m in dashHeatSegs" :key="m.k" :style="{ flex: m.w, background: m.c }" :title="m.t"></i>
+              </div>
+            </div>
+
+            <!-- 内容规模 -->
+            <div class="dash-card">
+              <h4 class="dash-title">🧩 内容规模</h4>
+              <div class="dash-metrics">
+                <div class="dash-metric"><span class="dash-metric-dot" style="background:#6366f1"></span><div><b>{{ dashTotal.sites }}</b><span>网站</span></div></div>
+                <div class="dash-metric"><span class="dash-metric-dot" style="background:#8b5cf6"></span><div><b>{{ dashTotal.categories }}</b><span>分类</span></div></div>
+                <div class="dash-metric"><span class="dash-metric-dot" style="background:#22c55e"></span><div><b>{{ dashTotal.apps }}</b><span>APP</span></div></div>
+                <div class="dash-metric"><span class="dash-metric-dot" style="background:#f59e0b"></span><div><b>{{ dashTotal.ads }}</b><span>广告</span></div></div>
+              </div>
+              <div class="dash-tags">
+                <span>二级分类 {{ dashTotal.subcats }}</span>
+                <span>APP 分类 {{ dashTotal.appCategories }}</span>
+              </div>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- 账号 -->
+      <!-- 访问数据统计(桌面端 + 移动端) -->
+      <div v-if="tab === 'wap'" class="pane wap-pane">
+        <div class="pane-head bar-head">
+          <span class="hint bar-hint">访问统计:手机、平板、电脑的浏览、点击、点赞全端追踪</span>
+          <div class="wap-head-act">
+            <button class="btn small" :disabled="wapLoading" @click="loadWapStats">↻ 刷新</button>
+            <button class="btn small danger" :disabled="!wapTotal || wapLoading" @click="clearWapStats">清空</button>
+          </div>
+        </div>
+        <div class="pane-body wap-body">
+          <div v-if="wapLoading && !wapData" class="dash-empty" style="padding:40px 0">统计加载中…</div>
+          <div v-else-if="wapError" class="dash-empty" style="padding:40px 0">
+            ⚠️ 访问统计暂不可用<template v-if="wapError">:{{ wapError }}</template>
+          </div>
+          <template v-else>
+            <!-- 核心指标 -->
+            <div class="dash-kpis wap-kpis">
+              <div class="dash-kpi">
+                <span class="dash-kpi-ico" style="background:rgba(99,102,241,.14);color:#6366f1">📊</span>
+                <div class="dash-kpi-meta"><b>{{ wapTotal }}</b><span>访问总量</span></div>
+              </div>
+              <div class="dash-kpi">
+                <span class="dash-kpi-ico" style="background:rgba(34,197,94,.14);color:#22c55e">🕐</span>
+                <div class="dash-kpi-meta"><b>{{ wapToday }}</b><span>今日访问</span></div>
+              </div>
+              <div class="dash-kpi">
+                <span class="dash-kpi-ico" style="background:rgba(236,72,153,.14);color:#ec4899">🏠</span>
+                <div class="dash-kpi-meta"><b>{{ wapHome }}</b><span>首页访问</span></div>
+              </div>
+              <div class="dash-kpi">
+                <span class="dash-kpi-ico" style="background:rgba(245,158,11,.14);color:#f59e0b">🖥️</span>
+                <div class="dash-kpi-meta"><b>{{ wapDesktop }}</b><span>桌面端访问</span></div>
+              </div>
+              <div class="dash-kpi">
+                <span class="dash-kpi-ico" style="background:rgba(14,165,233,.14);color:#0ea5e9">📲</span>
+                <div class="dash-kpi-meta"><b>{{ wapMobile }}</b><span>移动端访问</span></div>
+              </div>
+            </div>
+
+            <div class="dash-grid">
+              <!-- 近 14 天趋势 -->
+              <div class="dash-card" style="grid-column: 1 / -1">
+                <h4 class="dash-title">📈 近 14 天访问趋势</h4>
+                <div v-if="!wapTrend.some((t) => t.n)" class="dash-empty">暂无趋势数据,访问后会逐日累积</div>
+                <div v-else class="wap-trend">
+                  <div v-for="t in wapTrend" :key="t.date" class="wap-trend-col">
+                    <span class="wap-trend-bar" :style="{ height: (t.n / wapTrendMax * 100).toFixed(1) + '%' }" :title="`${t.date} ${t.n} 次`"></span>
+                    <em>{{ t.date.slice(5) }}</em>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 地区分布地图 -->
+              <div class="dash-card wap-map-card" style="grid-column: 1 / -1">
+                <h4 class="dash-title">🗺️ 地区分布<span class="dash-sub">· 唯一访客 {{ wapProvinceTotal }} 人<template v-if="wapProvinceUnknown"> · 未识别 {{ wapProvinceUnknown }}</template></span></h4>
+                <div v-if="!wapProvinceTotal && !wapProvinceUnknown" class="dash-empty">暂无地区数据,访客访问后这里会点亮对应省份</div>
+                <div v-else class="wap-map-wrap">
+                  <!-- 省份悬停提示框 -->
+                  <transition name="waptip">
+                    <div v-if="wapTooltip.show" class="wap-tooltip" :style="{ left: wapTooltip.x + 'px', top: wapTooltip.y + 'px' }">
+                      <div class="waptip-head">
+                        <span class="waptip-name">{{ wapTooltip.name }}</span>
+                        <span class="waptip-count">{{ wapTooltip.n }} 人</span>
+                      </div>
+                      <template v-if="wapTooltip.n > 0">
+                        <div v-if="wapTooltip.devices.length" class="waptip-sec">
+                          <div class="waptip-sec-title">设备</div>
+                          <div class="waptip-bars">
+                            <div v-for="d in wapTooltip.devices.slice(0, 3)" :key="d.name" class="waptip-row">
+                              <span class="waptip-row-name">{{ d.name }}</span>
+                              <span class="waptip-row-bar"><i :style="{ width: (d.n / wapTooltip.devices[0].n * 100).toFixed(1) + '%' }"></i></span>
+                              <span class="waptip-row-n">{{ d.n }}</span>
+                            </div>
+                          </div>
+                        </div>
+                        <div v-if="wapTooltip.oss.length" class="waptip-sec">
+                          <div class="waptip-sec-title">系统</div>
+                          <div class="waptip-tags">
+                            <span v-for="o in wapTooltip.oss.slice(0, 3)" :key="o.name" class="waptip-tag">{{ o.name }}<em>{{ o.n }}</em></span>
+                          </div>
+                        </div>
+                        <div v-if="wapTooltip.browsers.length" class="waptip-sec">
+                          <div class="waptip-sec-title">浏览器</div>
+                          <div class="waptip-tags">
+                            <span v-for="b in wapTooltip.browsers.slice(0, 3)" :key="b.name" class="waptip-tag">{{ b.name }}<em>{{ b.n }}</em></span>
+                          </div>
+                        </div>
+                        <div v-if="wapTooltip.actions.length" class="waptip-sec">
+                          <div class="waptip-sec-title">行为</div>
+                          <div class="waptip-tags">
+                            <span v-for="a in wapTooltip.actions.slice(0, 4)" :key="a.name" class="waptip-tag">{{ WAP_ACTION_LABEL[a.name] || a.name }}<em>{{ a.n }}</em></span>
+                          </div>
+                        </div>
+                      </template>
+                      <div v-else class="waptip-empty">暂无访问数据</div>
+                    </div>
+                  </transition>
+                  <svg class="wap-map" viewBox="0 0 600 480" role="img" aria-label="中国各地区用户数量分布图">
+                    <!-- 省份:按用户数分级着色 -->
+                    <path v-for="p in wapMapProvinces" :key="p.adcode" :d="p.d"
+                      :class="['wap-map-prov', 'lv' + p.level]"
+                      @mouseenter="onProvEnter(p, $event)"
+                      @mousemove="moveTooltip"
+                      @mouseleave="onProvLeave"
+                      @click="onProvClick(p)"/>
+                    <!-- 省份名标签 -->
+                    <text v-for="l in wapMapLabels" :key="'lab' + l.name"
+                      :x="l.x" :y="l.y"
+                      :class="['wap-map-label', l.n > 0 ? 'on' : '']"
+                      text-anchor="middle">{{ l.short }}</text>
+                    <!-- 九段线(南海诸岛海上界线) -->
+                    <path v-for="(jd, i) in chinaJd" :key="'jd' + i" :d="jd" class="wap-map-jd"/>
+                    <!-- 南海诸岛附图框与界线 -->
+                    <rect :x="chinaSouthFrame.x" :y="chinaSouthFrame.y" :width="chinaSouthFrame.w" :height="chinaSouthFrame.h" class="wap-map-frame"/>
+                    <path v-if="chinaSouthJd" :d="chinaSouthJd" class="wap-map-jd"/>
+                  </svg>
+                  <div class="wap-map-side">
+                    <div v-if="!wapProvinceRank.length" class="dash-empty" style="padding:20px 0">暂无省份数据</div>
+                    <div v-else class="wap-map-rank">
+                      <div v-for="(r, i) in wapProvinceRank.slice(0, 10)" :key="r.name" class="wap-map-rank-item">
+                        <span class="wap-map-rank-no" :class="'r' + (i + 1)">{{ i + 1 }}</span>
+                        <span class="wap-map-rank-name" :title="r.name">{{ r.name }}</span>
+                        <span class="wap-map-rank-bar"><i :style="{ width: (r.n / wapProvinceMax * 100).toFixed(1) + '%' }"></i></span>
+                        <span class="wap-map-rank-n">{{ r.n }}</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 省份详情弹窗 -->
+              <transition name="provmodal">
+                <div v-if="provModal.show" class="prov-modal-mask" @click.self="closeProvModal">
+                  <div class="prov-modal">
+                    <div class="prov-modal-head">
+                      <div class="prov-modal-title">
+                        <span class="prov-modal-dot" :class="'lv' + provModal.level"></span>
+                        <span class="prov-modal-name">{{ provModal.name }}</span>
+                        <span class="prov-modal-count">{{ provModal.n }} 人</span>
+                      </div>
+                      <button class="prov-modal-close" @click="closeProvModal" aria-label="关闭">✕</button>
+                    </div>
+                    <div class="prov-modal-body">
+                      <!-- 小地图:高亮被点省份 -->
+                      <div class="prov-modal-map">
+                        <svg viewBox="0 0 600 480" role="img" :aria-label="`${provModal.name}位置`">
+                          <path v-for="p in wapMapProvinces" :key="'m' + p.adcode" :d="p.d"
+                            :class="['wap-map-prov', p.name === provModal.name ? 'active' : 'dim']"/>
+                          <path v-for="(jd, i) in chinaJd" :key="'mjd' + i" :d="jd" class="wap-map-jd"/>
+                          <rect :x="chinaSouthFrame.x" :y="chinaSouthFrame.y" :width="chinaSouthFrame.w" :height="chinaSouthFrame.h" class="wap-map-frame"/>
+                          <path v-if="chinaSouthJd" :d="chinaSouthJd" class="wap-map-jd"/>
+                        </svg>
+                      </div>
+                      <!-- 明细 -->
+                      <div class="prov-modal-detail">
+                        <template v-if="provModal.n > 0">
+                          <div v-if="provModal.devices.length" class="pm-sec">
+                            <div class="pm-sec-title">设备构成</div>
+                            <div class="pm-rows">
+                              <div v-for="d in provModal.devices" :key="d.name" class="pm-row">
+                                <span class="pm-row-name">{{ d.name }}</span>
+                                <span class="pm-row-bar"><i :style="{ width: (d.n / provModal.devices[0].n * 100).toFixed(1) + '%' }"></i></span>
+                                <span class="pm-row-n">{{ d.n }}</span>
+                              </div>
+                            </div>
+                          </div>
+                          <div v-if="provModal.oss.length" class="pm-sec">
+                            <div class="pm-sec-title">系统分布</div>
+                            <div class="pm-tags">
+                              <span v-for="o in provModal.oss" :key="o.name" class="pm-tag">{{ o.name }}<em>{{ o.n }}</em></span>
+                            </div>
+                          </div>
+                          <div v-if="provModal.browsers.length" class="pm-sec">
+                            <div class="pm-sec-title">浏览器分布</div>
+                            <div class="pm-tags">
+                              <span v-for="b in provModal.browsers" :key="b.name" class="pm-tag">{{ b.name }}<em>{{ b.n }}</em></span>
+                            </div>
+                          </div>
+                          <div v-if="provModal.actions.length" class="pm-sec">
+                            <div class="pm-sec-title">行为构成</div>
+                            <div class="pm-tags">
+                              <span v-for="a in provModal.actions" :key="a.name" class="pm-tag">{{ WAP_ACTION_LABEL[a.name] || a.name }}<em>{{ a.n }}</em></span>
+                            </div>
+                          </div>
+                        </template>
+                        <div v-else class="pm-empty">该地区暂无访问数据</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </transition>
+
+              <!-- 单个网站/APP 地区分布弹窗 -->
+              <transition name="provmodal">
+                <div v-if="targetModal.show" class="prov-modal-mask" @click.self="closeTargetModal">
+                  <div class="prov-modal">
+                    <div class="prov-modal-head">
+                      <div class="prov-modal-title">
+                        <span class="prov-modal-dot lv5"></span>
+                        <span class="prov-modal-name">{{ targetModal.name }}</span>
+                        <span class="prov-modal-kind-tag">{{ targetModal.kind === 'app' ? 'APP' : (targetModal.kind === 'media' ? '影视' : '网站') }}</span>
+                        <span class="prov-modal-count">{{ targetModal.n }} 次</span>
+                      </div>
+                      <button class="prov-modal-close" @click="closeTargetModal" aria-label="关闭">✕</button>
+                    </div>
+                    <div class="prov-modal-body">
+                      <div v-if="targetModal.loading" class="pm-empty">地区分布加载中…</div>
+                      <template v-else>
+                        <!-- 地图 + 排序列表 -->
+                        <div class="target-map-layout">
+                          <div class="prov-modal-map">
+                            <svg viewBox="0 0 600 480" role="img" :aria-label="`${targetModal.name} 用户地区分布`">
+                              <path v-for="p in targetMapProvinces" :key="'tm' + p.adcode" :d="p.d"
+                                :class="['wap-map-prov', 'lv' + p.level]"
+                                @mouseenter="onTargetMapEnter(p, $event)"
+                                @mousemove="moveTargetTooltip"
+                                @mouseleave="onTargetRankLeave"/>
+                              <text v-for="l in wapMapLabels" :key="'tmlab' + l.name"
+                                :x="l.x" :y="l.y"
+                                :class="['wap-map-label', (targetProvinceMap[l.name] || 0) > 0 ? 'on' : '']"
+                                text-anchor="middle">{{ l.short }}</text>
+                              <path v-for="(jd, i) in chinaJd" :key="'tmjd' + i" :d="jd" class="wap-map-jd"/>
+                              <rect :x="chinaSouthFrame.x" :y="chinaSouthFrame.y" :width="chinaSouthFrame.w" :height="chinaSouthFrame.h" class="wap-map-frame"/>
+                              <path v-if="chinaSouthJd" :d="chinaSouthJd" class="wap-map-jd"/>
+                            </svg>
+                          </div>
+                          <!-- 省份排序列表 + 悬停信息悬浮框(地图与列表共用) -->
+                          <div class="target-rank-side">
+                            <div class="target-rank-title">地区排行</div>
+                            <div v-if="!targetProvinceRank.length" class="dash-empty" style="padding:12px 0">暂无省份数据</div>
+                            <div v-else class="target-rank-list">
+                              <div v-for="(r, i) in targetProvinceRank" :key="r.full" class="wap-map-rank-item"
+                                @mouseenter="onTargetRankEnter(r, $event)"
+                                @mousemove="moveTargetTooltip"
+                                @mouseleave="onTargetRankLeave">
+                                <span class="wap-map-rank-no" :class="'r' + (i + 1)">{{ i + 1 }}</span>
+                                <span class="wap-map-rank-name" :title="r.full">{{ r.name }}</span>
+                                <span class="wap-map-rank-bar"><i :style="{ width: (r.n / targetProvinceMax * 100).toFixed(1) + '%' }"></i></span>
+                                <span class="wap-map-rank-n">{{ r.n }}</span>
+                              </div>
+                            </div>
+                          </div>
+                          <transition name="waptip">
+                            <div v-if="targetTooltip.show" class="wap-tooltip target-rank-tip" :style="{ left: targetTooltip.x + 'px', top: targetTooltip.y + 'px' }">
+                                <div class="waptip-head">
+                                  <span class="waptip-name">{{ targetTooltip.name }}</span>
+                                  <span class="waptip-count">{{ targetTooltip.n }} 人</span>
+                                </div>
+                                <template v-if="targetTooltip.n > 0">
+                                  <div v-if="targetTooltip.devices.length" class="waptip-sec">
+                                    <div class="waptip-sec-title">设备</div>
+                                    <div class="waptip-bars">
+                                      <div v-for="d in targetTooltip.devices.slice(0, 3)" :key="d.name" class="waptip-row">
+                                        <span class="waptip-row-name">{{ d.name }}</span>
+                                        <span class="waptip-row-bar"><i :style="{ width: (d.n / targetTooltip.devices[0].n * 100).toFixed(1) + '%' }"></i></span>
+                                        <span class="waptip-row-n">{{ d.n }}</span>
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <div v-if="targetTooltip.oss.length" class="waptip-sec">
+                                    <div class="waptip-sec-title">系统</div>
+                                    <div class="waptip-tags">
+                                      <span v-for="o in targetTooltip.oss.slice(0, 3)" :key="o.name" class="waptip-tag">{{ o.name }}<em>{{ o.n }}</em></span>
+                                    </div>
+                                  </div>
+                                  <div v-if="targetTooltip.browsers.length" class="waptip-sec">
+                                    <div class="waptip-sec-title">浏览器</div>
+                                    <div class="waptip-tags">
+                                      <span v-for="b in targetTooltip.browsers.slice(0, 3)" :key="b.name" class="waptip-tag">{{ b.name }}<em>{{ b.n }}</em></span>
+                                    </div>
+                                  </div>
+                                  <div v-if="targetTooltip.actions.length" class="waptip-sec">
+                                    <div class="waptip-sec-title">行为</div>
+                                    <div class="waptip-tags">
+                                      <span v-for="a in targetTooltip.actions.slice(0, 4)" :key="a.name" class="waptip-tag">{{ WAP_ACTION_LABEL[a.name] || a.name }}<em>{{ a.n }}</em></span>
+                                    </div>
+                                  </div>
+                                </template>
+                                <div v-else class="waptip-empty">暂无访问数据</div>
+                              </div>
+                          </transition>
+                        </div>
+                        <div class="prov-modal-map-sub">· 唯一访客 {{ targetProvinceTotal }} 人</div>
+                        <!-- 明细 -->
+                        <div v-if="targetModal.detail" class="prov-modal-detail">
+                          <div v-if="targetModal.detail.devices?.length" class="pm-sec">
+                            <div class="pm-sec-title">设备构成</div>
+                            <div class="pm-rows">
+                              <div v-for="d in targetModal.detail.devices" :key="d.name" class="pm-row">
+                                <span class="pm-row-name">{{ d.name }}</span>
+                                <span class="pm-row-bar"><i :style="{ width: (d.n / targetModal.detail.devices[0].n * 100).toFixed(1) + '%' }"></i></span>
+                                <span class="pm-row-n">{{ d.n }}</span>
+                              </div>
+                            </div>
+                          </div>
+                          <div v-if="targetModal.detail.oss?.length" class="pm-sec">
+                            <div class="pm-sec-title">系统分布</div>
+                            <div class="pm-tags">
+                              <span v-for="o in targetModal.detail.oss" :key="o.name" class="pm-tag">{{ o.name }}<em>{{ o.n }}</em></span>
+                            </div>
+                          </div>
+                          <div v-if="targetModal.detail.browsers?.length" class="pm-sec">
+                            <div class="pm-sec-title">浏览器分布</div>
+                            <div class="pm-tags">
+                              <span v-for="b in targetModal.detail.browsers" :key="b.name" class="pm-tag">{{ b.name }}<em>{{ b.n }}</em></span>
+                            </div>
+                          </div>
+                          <div v-if="targetModal.detail.actions?.length" class="pm-sec">
+                            <div class="pm-sec-title">行为构成</div>
+                            <div class="pm-tags">
+                              <span v-for="a in targetModal.detail.actions" :key="a.name" class="pm-tag">{{ WAP_ACTION_LABEL[a.name] || a.name }}<em>{{ a.n }}</em></span>
+                            </div>
+                          </div>
+                        </div>
+                        <div v-else class="pm-empty">该站点暂无地区数据</div>
+                      </template>
+                    </div>
+                  </div>
+                </div>
+              </transition>
+
+              <!-- 设备构成环形图 -->
+              <div class="dash-card dash-ring-card">
+                <h4 class="dash-title">📱 设备构成</h4>
+                <div v-if="!wapTotal" class="dash-empty">暂无数据</div>
+                <div v-else class="dash-ring-wrap">
+                  <svg viewBox="0 0 120 120" class="dash-ring">
+                    <circle cx="60" cy="60" r="46" fill="none" stroke="var(--bg-soft)" stroke-width="12"/>
+                    <circle v-for="(seg, i) in wapDeviceRing" :key="seg.label" cx="60" cy="60" r="46" fill="none"
+                      :stroke="WAP_DEVICE_COLOR[seg.label] || ['#6366f1','#22c55e','#f59e0b'][i % 3]" stroke-width="12" stroke-linecap="round"
+                      :stroke-dasharray="ringPath(46, seg.to - seg.from)"
+                      :stroke-dashoffset="-(seg.from * 2 * Math.PI * 46)"
+                      :style="{ transform: 'rotate(-90deg)', transformOrigin: 'center' }"/>
+                    <text x="60" y="56" text-anchor="middle" class="dash-ring-num">{{ wapTotal }}</text>
+                    <text x="60" y="72" text-anchor="middle" class="dash-ring-lab">访问</text>
+                  </svg>
+                  <div class="dash-legend">
+                    <div v-for="s in wapDeviceShares" :key="s.label" class="dash-legend-item">
+                      <i :style="{ background: WAP_DEVICE_COLOR[s.label] || ['#6366f1','#22c55e','#f59e0b'][wapDeviceShares.indexOf(s) % 3] }"></i>
+                      <span>{{ WAP_DEVICE_LABEL[s.label] || s.label }}</span>
+                      <b>{{ s.n }}</b><em>{{ s.pct }}%</em>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 系统分布 -->
+              <div class="dash-card">
+                <h4 class="dash-title">🖥️ 系统分布</h4>
+                <div v-if="!wapOsShares.length" class="dash-empty">暂无数据</div>
+                <div v-else class="dash-hbars">
+                  <div v-for="s in wapOsShares" :key="s.label" class="dash-hbar">
+                    <span class="dash-hbar-name" :title="s.label">{{ s.label }}</span>
+                    <span class="dash-hbar-track"><i :style="{ width: s.pct + '%' }"></i></span>
+                    <span class="dash-hbar-val">{{ s.pct }}%</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 浏览器分布 -->
+              <div class="dash-card">
+                <h4 class="dash-title">🌐 浏览器分布</h4>
+                <div v-if="!wapBrowserShares.length" class="dash-empty">暂无数据</div>
+                <div v-else class="dash-hbars">
+                  <div v-for="s in wapBrowserShares" :key="s.label" class="dash-hbar">
+                    <span class="dash-hbar-name" :title="s.label">{{ s.label }}</span>
+                    <span class="dash-hbar-track"><i :style="{ width: s.pct + '%' }"></i></span>
+                    <span class="dash-hbar-val">{{ s.pct }}%</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 访问行为构成 -->
+              <div class="dash-card">
+                <h4 class="dash-title">👆 行为构成</h4>
+                <div v-if="!wapActionShares.length" class="dash-empty">暂无数据</div>
+                <div v-else class="dash-hbars">
+                  <div v-for="s in wapActionShares" :key="s.label" class="dash-hbar">
+                    <span class="dash-hbar-name">{{ WAP_ACTION_LABEL[s.label] || s.label }}</span>
+                    <span class="dash-hbar-track"><i :style="{ width: s.pct + '%', background: WAP_ACTION_COLOR[s.label] || 'var(--accent)' }"></i></span>
+                    <span class="dash-hbar-val">{{ s.n }}</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 访问 Top -->
+              <div class="dash-card" style="grid-column: 1 / -1">
+                <h4 class="dash-title">🏆 访问 Top</h4>
+                <div v-if="!wapTop.length" class="dash-empty">暂无排行数据</div>
+                <div v-else class="wap-top">
+                  <div v-for="(t, i) in wapTop" :key="t.id" class="wap-top-item" role="button" tabindex="0" @click="onTopClick(t)" @keydown.enter="onTopClick(t)">
+                    <span class="wap-top-rank" :class="'r' + (i + 1)">{{ i + 1 }}</span>
+                    <span class="wap-top-name" :title="`${t.name}（点击查看地区分布）`">{{ t.name }}</span>
+                    <span class="wap-top-kind">{{ t.kind === 'app' ? 'APP' : (t.kind === 'media' ? '影视' : '网站') }}</span>
+                    <span class="wap-top-n">{{ t.n }}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+
       <div v-if="tab === 'account'" class="pane">
         <div class="pane-head">
           <p class="tip">当前登录:{{ store.username }}</p>
@@ -2832,9 +4747,13 @@ defineExpose({ openAddSite });
             <SelectMenu v-model="adForm.position" :options="adPosOptions" />
           </div>
         </div>
-        <div class="field" v-if="adForm.position === 'inline'">
+        <div class="field" v-if="adForm.position === 'inline' && adForm.type !== 'appcard'">
           <label>{{ adForm.type === 'card' ? '插入到哪个分类的卡片网格中' : '插入在哪个分类之后' }}</label>
           <SelectMenu v-model="adForm.afterCategory" :options="catOptions" placeholder="选择分类" />
+        </div>
+        <div class="field" v-else-if="adForm.type === 'appcard'">
+          <label>插入到哪个 APP 分类的网格中</label>
+          <SelectMenu v-model="adForm.appCategory" :options="appCatSelectOptions" placeholder="选择 APP 分类" />
         </div>
         <div class="field"><label>内容类型</label><SelectMenu v-model="adForm.type" :options="typeOptions" /></div>
 
@@ -2918,7 +4837,13 @@ defineExpose({ openAddSite });
             class="ad-preview-canvas"
             :style="{ width: previewRealW + 'px', zoom: previewScale }"
           >
-            <AdZone v-if="adForm.type !== 'card'" :override="[previewAd]" :position="adForm.position" />
+            <AdZone
+              v-if="adForm.type !== 'card' && adForm.type !== 'appcard'"
+              :override="[previewAd]" :position="adForm.position"
+            />
+            <div v-else-if="adForm.type === 'appcard'" class="ad-card-grid">
+              <AdAppCard :ad="previewAd" override />
+            </div>
             <div v-else class="ad-card-grid">
               <AdCard :ad="previewAd" override />
             </div>
@@ -3017,6 +4942,68 @@ defineExpose({ openAddSite });
       <div class="actions">
         <button class="btn" @click="appCatModalOpen = false">取消</button>
         <button class="btn primary" :disabled="!appCatForm.name.trim()" @click="saveAppCat">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 影视分类表单模态 -->
+  <div v-if="mediaCatModalOpen" class="overlay">
+    <div class="modal">
+      <h3>{{ mediaCatForm._id ? '编辑影视分类' : '添加影视分类' }}</h3>
+      <div class="row">
+        <div class="field" style="flex: 0 0 96px">
+          <label>图标</label>
+          <input v-model="mediaCatForm.emoji" class="input" maxlength="8" placeholder="🎬" />
+        </div>
+        <div class="field" style="flex: 1; min-width: 0">
+          <label>名称</label>
+          <input v-model="mediaCatForm.name" class="input" maxlength="30" placeholder="影视分类名称"
+            @keydown.enter="saveMediaCat" />
+        </div>
+      </div>
+      <div class="field">
+        <label>描述(可选)</label>
+        <input v-model="mediaCatForm.description" class="input" maxlength="100" placeholder="一句话说明" />
+      </div>
+      <div class="field">
+        <label>图标图片(可选,填了优先显示图片)</label>
+        <div class="row icon-row">
+          <span class="icon-preview" :title="mediaCatForm.icon || '未设置'">
+            <img v-if="mediaCatForm.icon" :key="mediaCatForm.icon" :src="mediaCatForm.icon" alt="" referrerpolicy="no-referrer" />
+            <span v-else class="ph">{{ mediaCatForm.emoji || '🎬' }}</span>
+          </span>
+          <input v-model="mediaCatForm.icon" class="input" placeholder="https://…/icon.png" />
+          <label class="btn small" :class="{ disabled: mediaCatIconUploading }" title="上传本地图片(≤4MB)">
+            {{ mediaCatIconUploading ? '上传中…' : '上传' }}
+            <input type="file" accept="image/*" hidden :disabled="mediaCatIconUploading" @change="onPickMediaCatIcon" />
+          </label>
+        </div>
+      </div>
+      <p class="hint">影视分类独立于网站 / APP 分类;重命名会同步更新已有影视的分类。</p>
+      <div class="actions">
+        <button class="btn" @click="mediaCatModalOpen = false">取消</button>
+        <button class="btn primary" :disabled="!mediaCatForm.name.trim()" @click="saveMediaCat">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 影视二级分类表单模态 -->
+  <div v-if="mediaSubModalOpen" class="overlay">
+    <div class="modal">
+      <h3>{{ mediaSubForm._id ? '重命名影视二级分类' : '添加影视二级分类' }}</h3>
+      <div class="field">
+        <label>所属分类</label>
+        <input class="input" :value="mediaSubForm.categoryName" readonly />
+      </div>
+      <div class="field">
+        <label>名称(同一级分类下唯一)</label>
+        <input v-model="mediaSubForm.name" class="input" maxlength="30" placeholder="如:科幻 / 剧情 / 动画"
+          @keydown.enter="saveMediaSub" />
+      </div>
+      <p class="hint">重命名会同步更新已有影视的二级分类。</p>
+      <div class="actions">
+        <button class="btn" @click="mediaSubModalOpen = false">取消</button>
+        <button class="btn primary" :disabled="!mediaSubForm.name.trim()" @click="saveMediaSub">保存</button>
       </div>
     </div>
   </div>
@@ -3373,11 +5360,17 @@ defineExpose({ openAddSite });
 h3 { margin: 0; }
 .tabs { display: flex; gap: 6px; margin: 14px 0 18px; }
 .tab {
-  flex: 1; padding: 8px 0; border: 1px solid var(--border); border-radius: 10px;
+  flex: 1; min-width: 0; padding: 8px 4px; border: 1px solid var(--border); border-radius: 10px;
   background: transparent; color: var(--text-soft); font-size: 14px; font-weight: 500;
+  white-space: nowrap; text-align: center;
   cursor: pointer; transition: color 0.2s, background 0.2s, border-color 0.2s;
 }
 .tab.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+/* 窄屏:10 个标签用 5 列 2 行网格,中文横排不折行 */
+@media (max-width: 720px) {
+  .tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 12px 0 14px; }
+  .tab { width: 100%; padding: 8px 2px; font-size: 12.5px; border-radius: 9px; }
+}
 /* 广告列表的主页/详情页子标签 */
 .sub-tabs { display: flex; gap: 8px; margin: 0 0 14px; }
 .sub-tab {
@@ -3640,19 +5633,452 @@ h3 { margin: 0; }
 .mix-box[open] > summary { color: var(--text); }
 .mix-box > summary em { font-style: normal; font-size: 12px; }
 
-/* 添加记录 */
+/* 操作记录(服务端审计日志) */
+.log-head { flex-wrap: wrap; }
+.log-head-act { flex: none; margin-left: auto; display: flex; gap: 8px; }
+.log-sum { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+.log-stat {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px;
+  background: var(--bg-soft);
+}
+.log-stat b { font-size: 18px; line-height: 1.2; }
+.log-stat span { font-size: 11.5px; color: var(--text-soft); }
+.log-stat.wide b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 统计与筛选整块固定,只有下方日志列表滚动 */
+.log-fixed { flex: none; }
+.log-scroll { flex: 1; min-height: 0; }
+.drawer.page .log-pane .log-fixed { flex: none; }
+.drawer.page .log-pane .log-scroll {
+  overflow-y: auto; overflow-x: hidden;
+  padding-right: 4px; scrollbar-gutter: stable;
+}
+.log-toolbar { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.log-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.log-tools { display: flex; align-items: center; gap: 8px; }
+.log-count { font-size: 12px; color: var(--text-soft); }
+.log-count b { color: var(--text); }
+.log-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 28px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--panel-solid);
+  color: var(--text-soft); font-size: 12px; cursor: pointer; transition: all 0.15s;
+}
+.log-chip:hover { color: var(--text); border-color: var(--accent); }
+.log-chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.log-chip em {
+  font-style: normal; font-size: 10.5px; line-height: 1.5; padding: 0 5px; border-radius: 999px;
+  background: var(--bg-soft); color: var(--text-soft);
+}
+.log-chip.active em { background: rgba(255, 255, 255, 0.24); color: #fff; }
+.log-search {
+  flex: none; margin-left: auto; width: 220px; height: 30px; padding: 0 10px;
+  border: 1px solid var(--border); border-radius: 9px;
+  background: var(--panel-solid); color: var(--text); font-size: 12.5px;
+}
+.log-search:focus { outline: none; border-color: var(--accent); }
 .log-ico { flex: none; font-size: 15px; }
+.log-row { align-items: flex-start; flex-wrap: wrap; }
+.log-row .meta { min-width: 0; flex-wrap: wrap; row-gap: 2px; }
+.log-row .meta b { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; white-space: normal; overflow: visible; }
+.log-row .meta .url { font-size: 11.5px; line-height: 1.5; }
+.log-side { flex: none; display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.log-num {
+  font-size: 10.5px; line-height: 1.6; padding: 0 6px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent); font-weight: 600;
+}
+/* 行内变更摘要:字段 旧值 → 新值(强制换到标题下方独立一行) */
+.log-diff { order: 3; flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 2px; }
+.log-diff-item {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+  padding: 1px 7px; border-radius: 7px; border: 1px solid var(--border);
+  background: var(--bg-soft); font-size: 11.5px; line-height: 1.7; overflow: hidden;
+}
+.log-diff-item em { font-style: normal; color: var(--text-soft); flex: none; }
+.log-diff-item s, .log-diff-item .v {
+  display: inline-block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  vertical-align: bottom;
+}
+.log-diff-item s { text-decoration: line-through; color: var(--text-soft); opacity: 0.75; max-width: 96px; }
+.log-diff-item .ar { font-style: normal; color: var(--text-soft); font-size: 10px; flex: none; }
+.log-diff-item .v { font-weight: 600; color: var(--accent); max-width: 120px; }
+.log-diff-more { font-size: 11px; color: var(--text-soft); }
+/* 展开后的详细操作内容 */
+.log-detail {
+  flex: 1 0 100%; margin: 6px 0 2px 25px;
+  padding: 9px 11px; border-radius: 10px;
+  border: 1px dashed var(--border); background: var(--bg-soft);
+  display: flex; flex-direction: column; gap: 5px;
+}
+.log-detail-line { display: flex; gap: 8px; align-items: flex-start; font-size: 11.5px; line-height: 1.6; }
+.log-detail-line > span { flex: none; width: 48px; color: var(--text-soft); }
+.log-detail-line code {
+  flex: 1; min-width: 0; font-size: 11.5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text); word-break: break-all;
+}
+.log-change-list { display: flex; flex-direction: column; gap: 3px; margin-top: 2px; }
+.log-change { display: flex; align-items: baseline; gap: 6px; font-size: 11.5px; line-height: 1.7; flex-wrap: wrap; }
+.log-change-k { flex: none; width: 62px; color: var(--text-soft); }
+.log-change-v {
+  padding: 0 6px; border-radius: 6px; max-width: 46%;
+  word-break: break-all;
+}
+.log-change-v.old { color: var(--text-soft); background: color-mix(in srgb, var(--danger) 10%, transparent); text-decoration: line-through; }
+.log-change-v.new { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.log-change-ar { color: var(--text-soft); font-size: 10.5px; }
+.log-detail-none { font-size: 11.5px; color: var(--text-soft); }
+.log-act {
+  font-style: normal; font-size: 10.5px; font-weight: 700; line-height: 1.6;
+  padding: 1px 6px; border-radius: 6px;
+  background: var(--bg-soft); color: var(--text-soft); border: 1px solid var(--border);
+}
+.log-act.a-create { color: #0e9f6e; border-color: rgba(16, 185, 129, 0.35); background: rgba(16, 185, 129, 0.12); }
+.log-act.a-update { color: #2563eb; border-color: rgba(37, 99, 235, 0.3); background: rgba(37, 99, 235, 0.1); }
+.log-act.a-delete { color: var(--danger); border-color: rgba(239, 68, 68, 0.3); background: rgba(239, 68, 68, 0.1); }
+.log-act.a-import, .log-act.a-export { color: #7c3aed; border-color: rgba(124, 58, 237, 0.3); background: rgba(124, 58, 237, 0.1); }
+.log-act.a-review { color: #0891b2; border-color: rgba(8, 145, 178, 0.3); background: rgba(8, 145, 178, 0.1); }
+.log-act.a-login, .log-act.a-password { color: #b45309; border-color: rgba(180, 83, 9, 0.3); background: rgba(180, 83, 9, 0.1); }
 .log-row.undone { opacity: 0.55; }
-.log-row .meta b {
-  flex: 0 1 auto; min-width: 0;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+.log-more { width: 100%; margin: 12px 0 2px; }
+.log-skeleton { padding: 26px 0; text-align: center; color: var(--text-soft); font-size: 12.5px; }
+.log-empty {
+  display: flex; flex-direction: column; align-items: center; gap: 5px;
+  padding: 44px 20px; text-align: center;
+}
+.log-empty-ico { font-size: 26px; opacity: 0.75; }
+.log-empty b { font-size: 13.5px; }
+.log-empty span:last-child { font-size: 12px; color: var(--text-soft); line-height: 1.6; max-width: 320px; }
+
+/* ===== 数据可视化面板 ===== */
+.dash-body { padding-right: 6px; }
+.dash-kpis {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
+  margin-bottom: 14px;
+}
+.dash-kpis.wap-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.dash-kpi {
+  position: relative; display: flex; align-items: center; gap: 10px;
+  padding: 13px 14px; border-radius: 14px;
+  border: 1px solid var(--border); background: var(--panel-solid);
+  overflow: hidden;
+}
+.dash-kpi::after {
+  content: ''; position: absolute; right: -18px; top: -18px; width: 60px; height: 60px;
+  border-radius: 50%; background: var(--accent-soft); opacity: 0.5; pointer-events: none;
+}
+.dash-kpi-ico {
+  flex: none; width: 40px; height: 40px; border-radius: 11px;
+  display: flex; align-items: center; justify-content: center; font-size: 20px;
+}
+.dash-kpi-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dash-kpi-meta b { font-size: 22px; line-height: 1.1; font-weight: 700; color: var(--text); }
+.dash-kpi-meta span { font-size: 11.5px; color: var(--text-soft); }
+.dash-kpi-tip {
+  position: absolute; right: 9px; bottom: 9px; font-style: normal;
+  font-size: 10px; color: var(--text-soft); opacity: 0.7; cursor: help;
+}
+.dash-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.dash-card {
+  border: 1px solid var(--border); border-radius: 14px;
+  background: var(--panel-solid); padding: 14px 16px 16px;
+}
+.dash-title {
+  margin: 0 0 12px; font-size: 13.5px; font-weight: 700; color: var(--text);
+  display: flex; align-items: center; gap: 6px;
+}
+.dash-empty { color: var(--text-soft); font-size: 12.5px; padding: 24px 0; text-align: center; }
+/* 横向条形 */
+.dash-hbars { display: flex; flex-direction: column; gap: 9px; }
+.dash-hbar { display: flex; align-items: center; gap: 10px; font-size: 12.5px; }
+.dash-hbar-name {
+  flex: none; width: 96px; color: var(--text-soft);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right;
+}
+.dash-hbar-track {
+  flex: 1; height: 10px; border-radius: 999px;
+  background: var(--bg-soft); overflow: hidden;
+}
+.dash-hbar-track i {
+  display: block; height: 100%; border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.dash-hbar-val { flex: none; width: 40px; color: var(--text); font-weight: 600; text-align: left; }
+/* 环形图 */
+.dash-ring-card .dash-ring-wrap { display: flex; align-items: center; gap: 18px; }
+.dash-ring { flex: none; width: 128px; height: 128px; }
+.dash-ring-num { font-size: 22px; font-weight: 700; fill: var(--text); }
+.dash-ring-lab { font-size: 10px; fill: var(--text-soft); }
+.dash-legend { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0; }
+.dash-legend-item { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--text-soft); }
+.dash-legend-item i { flex: none; width: 10px; height: 10px; border-radius: 3px; }
+.dash-legend-item span { flex: 1; }
+.dash-legend-item b { color: var(--text); font-weight: 600; }
+.dash-legend-item em { font-style: normal; color: var(--text-soft); font-size: 11px; }
+/* 指标块 */
+.dash-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.dash-metric { display: flex; align-items: center; gap: 9px; }
+.dash-metric-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; }
+.dash-metric div { display: flex; flex-direction: column; gap: 1px; }
+.dash-metric b { font-size: 18px; line-height: 1.1; color: var(--text); }
+.dash-metric span { font-size: 11px; color: var(--text-soft); }
+.dash-heat-bar {
+  margin-top: 14px; height: 8px; border-radius: 999px;
+  display: flex; overflow: hidden; background: var(--bg-soft);
+}
+.dash-heat-bar i { height: 100%; min-width: 2px; }
+.dash-tags { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; }
+.dash-tags span {
+  font-size: 11.5px; color: var(--text-soft); background: var(--bg-soft);
+  border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px;
 }
 
+/* 窄屏:指标卡两列、网格单列 */
+@media (max-width: 720px) {
+  .dash-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dash-kpis.wap-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dash-grid { grid-template-columns: 1fr; }
+  .dash-hbar-name { width: 76px; }
+  .dash-ring-card .dash-ring-wrap { justify-content: center; }
+  .dash-kpi-tip { display: none; }
+  .dash-kpi { padding: 11px 12px; }
+  .dash-kpi-ico { width: 34px; height: 34px; font-size: 17px; border-radius: 9px; }
+  .dash-kpi-meta b { font-size: 19px; }
+}
+
+/* ===== WAP 移动端统计 ===== */
+.wap-head-act { flex: none; display: flex; align-items: center; gap: 8px; }
+.wap-trend {
+  display: flex; align-items: flex-end; gap: 6px; height: 160px; padding-top: 6px;
+}
+.wap-trend-col {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+  height: 100%; gap: 5px; min-width: 0;
+}
+.wap-trend-bar {
+  width: 100%; max-width: 26px; border-radius: 5px 5px 0 0;
+  background: linear-gradient(180deg, var(--accent-2), var(--accent));
+  min-height: 2px; transition: height 0.5s ease;
+}
+.wap-trend-col em {
+  font-style: normal; font-size: 9.5px; color: var(--text-soft);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+}
+.wap-top { display: flex; flex-direction: column; gap: 6px; }
+.wap-top-item { display: flex; align-items: center; gap: 10px; font-size: 12.5px; padding: 6px 8px; border-radius: 9px; cursor: pointer; transition: background 0.15s ease; }
+.wap-top-item:hover { background: var(--accent-soft); }
+.wap-top-item:nth-child(odd) { background: var(--bg-soft); }
+.wap-top-rank {
+  flex: none; width: 22px; height: 22px; border-radius: 7px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 11.5px; font-weight: 700; background: var(--bg-soft); color: var(--text-soft);
+}
+.wap-top-rank.r1 { background: linear-gradient(135deg,#fbbf24,#f59e0b); color: #fff; }
+.wap-top-rank.r2 { background: linear-gradient(135deg,#cbd5e1,#94a3b8); color: #fff; }
+.wap-top-rank.r3 { background: linear-gradient(135deg,#f59e0b,#d97706); color: #fff; }
+.wap-top-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.wap-top-kind {
+  flex: none; font-size: 10.5px; color: var(--text-soft);
+  background: var(--bg-soft); border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px;
+}
+.wap-top-n { flex: none; width: 40px; text-align: right; font-weight: 700; color: var(--accent); }
+
+/* ===== 地区分布地图 ===== */
+.wap-map-card .dash-sub { font-weight: 400; font-size: 12px; color: var(--text-soft); margin-left: 6px; }
+.wap-map-wrap { display: flex; gap: 16px; align-items: flex-start; position: relative; }
+.wap-map { flex: 1; min-width: 0; width: 100%; height: auto; display: block; }
+.wap-map-prov { fill: var(--bg-soft); stroke: var(--border); stroke-width: 0.6; transition: fill 0.3s ease; cursor: pointer; }
+.wap-map-prov.lv0 { fill: var(--bg-soft); }
+.wap-map-prov.lv1 { fill: rgba(99, 102, 241, 0.28); }
+.wap-map-prov.lv2 { fill: rgba(99, 102, 241, 0.45); }
+.wap-map-prov.lv3 { fill: rgba(99, 102, 241, 0.65); }
+.wap-map-prov.lv4 { fill: rgba(99, 102, 241, 0.82); }
+.wap-map-prov.lv5 { fill: #6366f1; }
+.wap-map-prov:hover { fill: var(--accent-2); stroke: var(--accent); stroke-width: 1; }
+.wap-map-label {
+  font-size: 9px; fill: var(--text-soft); pointer-events: none;
+  stroke: var(--panel-solid); stroke-width: 2.5px; paint-order: stroke;
+  font-weight: 600; letter-spacing: 0.5px;
+}
+.wap-map-label.on { fill: #fff; stroke: rgba(99, 102, 241, 0.35); }
+.wap-tooltip {
+  position: absolute; z-index: 30; pointer-events: none;
+  min-width: 168px; max-width: 230px; padding: 10px 12px;
+  background: var(--panel-solid); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+  font-size: 12px; line-height: 1.5; color: var(--text);
+}
+.wap-tooltip::before {
+  content: ''; position: absolute; left: -5px; top: 14px;
+  width: 10px; height: 10px; background: var(--panel-solid);
+  border-left: 1px solid var(--border); border-bottom: 1px solid var(--border);
+  transform: rotate(45deg);
+}
+.waptip-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.waptip-name { font-weight: 700; font-size: 13px; color: var(--text); }
+.waptip-count { font-weight: 700; color: var(--accent); white-space: nowrap; }
+.waptip-empty { color: var(--text-soft); padding: 2px 0; }
+.waptip-sec { margin-top: 6px; }
+.waptip-sec-title { font-size: 11px; color: var(--text-soft); margin-bottom: 3px; }
+.waptip-bars { display: flex; flex-direction: column; gap: 3px; }
+.waptip-row { display: flex; align-items: center; gap: 6px; }
+.waptip-row-name { flex: none; width: 34px; color: var(--text-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.waptip-row-bar { flex: 1; height: 5px; border-radius: 999px; background: var(--bg-soft); overflow: hidden; }
+.waptip-row-bar i { display: block; height: 100%; background: var(--accent); border-radius: 999px; min-width: 2px; }
+.waptip-row-n { flex: none; width: 20px; text-align: right; font-weight: 600; color: var(--text); }
+.waptip-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.waptip-tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; background: var(--bg-soft); color: var(--text); }
+.waptip-tag em { font-style: normal; font-weight: 700; color: var(--accent); }
+.waptip-enter-active, .waptip-leave-active { transition: opacity 0.15s ease; }
+.waptip-enter-from, .waptip-leave-to { opacity: 0; }
+
+/* 省份详情弹窗 */
+.prov-modal-mask {
+  position: fixed; inset: 0; z-index: 100;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex; align-items: center; justify-content: center;
+  backdrop-filter: blur(2px);
+}
+.prov-modal {
+  width: min(620px, calc(100vw - 40px)); max-height: calc(100vh - 80px);
+  background: var(--panel-solid); border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.3);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.prov-modal-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 18px; border-bottom: 1px solid var(--border);
+}
+.prov-modal-title { display: flex; align-items: center; gap: 10px; }
+.prov-modal-dot { width: 12px; height: 12px; border-radius: 3px; background: var(--bg-soft); flex: none; }
+.prov-modal-dot.lv1 { background: rgba(99, 102, 241, 0.28); }
+.prov-modal-dot.lv2 { background: rgba(99, 102, 241, 0.45); }
+.prov-modal-dot.lv3 { background: rgba(99, 102, 241, 0.65); }
+.prov-modal-dot.lv4 { background: rgba(99, 102, 241, 0.82); }
+.prov-modal-dot.lv5 { background: #6366f1; }
+.prov-modal-name { font-size: 17px; font-weight: 700; color: var(--text); }
+.prov-modal-kind-tag { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+.prov-modal-count { font-size: 14px; font-weight: 700; color: var(--accent); }
+.prov-modal-close {
+  flex: none; width: 30px; height: 30px; border-radius: 8px; border: none; cursor: pointer;
+  background: var(--bg-soft); color: var(--text-soft); font-size: 15px; line-height: 1;
+  display: flex; align-items: center; justify-content: center; transition: background 0.2s;
+}
+.prov-modal-close:hover { background: var(--border); color: var(--text); }
+.prov-modal-body { padding: 16px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.prov-modal-map { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); padding: 4px; }
+.prov-modal-map svg { width: 100%; height: auto; display: block; }
+.prov-modal-map-sub { font-size: 12px; color: var(--text-soft); margin-top: 2px; }
+.prov-modal-map .wap-map-prov.dim { fill: var(--bg-soft); stroke: var(--border); stroke-width: 0.5; cursor: default; }
+.prov-modal-map .wap-map-prov.active { fill: var(--accent); stroke: var(--accent-2); stroke-width: 1.2; }
+.prov-modal-detail { display: flex; flex-direction: column; gap: 12px; }
+.pm-sec { display: flex; flex-direction: column; gap: 5px; }
+.pm-sec-title { font-size: 12px; color: var(--text-soft); font-weight: 600; }
+.pm-rows { display: flex; flex-direction: column; gap: 5px; }
+.pm-row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.pm-row-name { flex: none; width: 60px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pm-row-bar { flex: 1; height: 7px; border-radius: 999px; background: var(--bg-soft); overflow: hidden; }
+.pm-row-bar i { display: block; height: 100%; background: var(--accent); border-radius: 999px; min-width: 2px; }
+.pm-row-n { flex: none; width: 30px; text-align: right; font-weight: 700; color: var(--accent); }
+.pm-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.pm-tag { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; background: var(--bg-soft); color: var(--text); font-size: 12px; }
+.pm-tag em { font-style: normal; font-weight: 700; color: var(--accent); }
+.pm-empty { color: var(--text-soft); padding: 10px 0; text-align: center; }
+.provmodal-enter-active, .provmodal-leave-active { transition: opacity 0.2s ease; }
+.provmodal-enter-active .prov-modal, .provmodal-leave-active .prov-modal { transition: transform 0.2s ease; }
+.provmodal-enter-from, .provmodal-leave-to { opacity: 0; }
+.provmodal-enter-from .prov-modal, .provmodal-leave-to .prov-modal { transform: scale(0.96) translateY(8px); }
+.wap-map-jd { fill: none; stroke: var(--text-soft); stroke-width: 0.6; stroke-dasharray: 2 2; opacity: 0.7; }
+.wap-map-frame { fill: none; stroke: var(--text-soft); stroke-width: 0.7; }
+.wap-map-side { flex: none; width: 200px; display: flex; flex-direction: column; }
+.wap-map-rank { display: flex; flex-direction: column; gap: 5px; }
+.wap-map-rank-item { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.wap-map-rank-no {
+  flex: none; width: 18px; height: 18px; border-radius: 5px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 10.5px; font-weight: 700; background: var(--bg-soft); color: var(--text-soft);
+}
+.wap-map-rank-no.r1 { background: linear-gradient(135deg,#fbbf24,#f59e0b); color: #fff; }
+.wap-map-rank-no.r2 { background: linear-gradient(135deg,#cbd5e1,#94a3b8); color: #fff; }
+.wap-map-rank-no.r3 { background: linear-gradient(135deg,#f59e0b,#d97706); color: #fff; }
+.wap-map-rank-name { flex: none; width: 56px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wap-map-rank-bar { flex: 1; height: 6px; border-radius: 999px; background: var(--bg-soft); overflow: hidden; }
+.wap-map-rank-bar i { display: block; height: 100%; background: var(--accent); border-radius: 999px; min-width: 2px; }
+.wap-map-rank-n { flex: none; width: 28px; text-align: right; font-weight: 700; color: var(--accent); }
+
+/* 站点详情弹窗:地图 + 排序列表布局 */
+.target-map-layout { display: flex; gap: 14px; align-items: flex-start; position: relative; }
+.target-map-layout .prov-modal-map { flex: 1; min-width: 0; }
+.target-rank-side { flex: none; width: 190px; display: flex; flex-direction: column; gap: 6px; position: relative; }
+.target-rank-title { font-size: 12px; font-weight: 700; color: var(--text-soft); }
+.target-rank-list { position: relative; display: flex; flex-direction: column; gap: 5px; max-height: 280px; overflow-y: auto; }
+.target-rank-list .wap-map-rank-item { cursor: pointer; padding: 2px 4px; border-radius: 6px; transition: background 0.15s; }
+.target-rank-list .wap-map-rank-item:hover { background: var(--accent-soft); }
+.target-rank-tip { max-width: 240px; z-index: 40; }
+@media (max-width: 720px) {
+  .target-map-layout { flex-direction: column; }
+  .target-rank-side { width: 100%; }
+}
+
+@media (max-width: 720px) {
+  .wap-map-wrap { flex-direction: column; }
+  .wap-map-side { width: 100%; }
+  .wap-map { max-height: 280px; }
+}
+
+@media (max-width: 720px) {
+  .wap-trend { height: 120px; gap: 4px; }
+  .wap-trend-col em { font-size: 8.5px; }
+}
+
+
 /* 书签导入:头部单行 + 底部常驻操作条 */
-.imp-head .bar-hint { line-height: 1.6; }
+.imp-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+/* 导入面板内的子标签:书签导入 / 数据备份 */
+.imp-switch {
+  display: inline-flex; gap: 4px; padding: 4px;
+  border: 1px solid var(--border); border-radius: 13px; background: var(--bg-soft);
+}
+.imp-switch-btn {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 12px; border: 1px solid transparent; border-radius: 10px;
+  background: transparent; color: var(--text-soft); cursor: pointer;
+  font: inherit; text-align: left; line-height: 1.25;
+  transition: color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+.imp-switch-btn:hover { color: var(--text); background: var(--panel-solid); }
+.imp-switch-btn.active {
+  color: var(--text); background: var(--panel-solid);
+  border-color: var(--border); box-shadow: var(--shadow);
+}
+.imp-switch-ico { font-size: 15px; line-height: 1; }
+.imp-switch-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.imp-switch-text b { font-size: 12.5px; font-weight: 700; }
+.imp-switch-text small { font-size: 10.5px; color: var(--text-soft); }
+.imp-switch-btn.active .imp-switch-text small { color: var(--accent); }
+.imp-head-act { flex: none; margin-left: auto; }
+/* 备份进行中/待确认:子标签上的提示点 */
+.imp-switch-dot {
+  flex: none; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--accent); animation: impDotPulse 1.3s ease-in-out infinite;
+}
+.imp-switch-dot.ready { background: var(--ok); animation: none; }
+@keyframes impDotPulse { 50% { opacity: 0.25; } }
+.imp-tip {
+  flex: none; margin: 0 0 10px; font-size: 12.5px; line-height: 1.65;
+  color: var(--text-soft);
+}
+.imp-backup { padding-bottom: 2px; }
 .imp-file { color: var(--text); font-weight: 600; }
 .imp-new { color: var(--ok); font-style: normal; }
 .imp-dup { color: var(--text-soft); font-style: normal; }
+.imp-warn { color: var(--danger); font-style: normal; font-weight: 600; }
+/* 「未分类」行的说明小标签 */
+.imp-tag {
+  display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px;
+  font-size: 10px; font-weight: 600; vertical-align: middle;
+  color: var(--text-soft); background: var(--bg-soft); border: 1px solid var(--border);
+}
 .imp-row .imp-ico { flex: none; font-size: 15px; }
 /* 分类行:可点击展开明细 */
 .imp-row { cursor: pointer; }
@@ -3700,6 +6126,184 @@ h3 { margin: 0; }
   position: sticky; bottom: 0; z-index: 1; flex-wrap: wrap;
   margin: 12px 0 0; padding: 10px 0 2px;
   background: var(--panel-solid);
+}
+
+/* 数据备份(JSON):两栏卡片:导出备份 + 导入恢复 */
+.io-format {
+  flex: none; padding: 4px 9px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em;
+  color: var(--accent); background: var(--panel-solid); border: 1px solid var(--accent-soft);
+}
+.io-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.io-card {
+  min-width: 0; padding: 13px; border-radius: 13px;
+  background: var(--panel-solid); border: 1px solid var(--border);
+}
+.io-card-head { display: flex; align-items: center; gap: 9px; margin-bottom: 11px; }
+.io-card-icon {
+  flex: none; width: 30px; height: 30px; border-radius: 9px;
+  display: grid; place-items: center; font-size: 15px;
+}
+.io-card-icon.down { background: rgba(16, 185, 129, 0.12); }
+.io-card-icon.up { background: var(--accent-soft); }
+.io-card-head div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.io-card-head b { font-size: 13.5px; }
+.io-card-head small { font-size: 11.5px; color: var(--text-soft); }
+.export-list { display: flex; flex-direction: column; gap: 6px; }
+.export-item {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--bg-soft); color: var(--text); text-align: left; cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.export-item:hover {
+  transform: translateY(-1px); border-color: var(--accent);
+  background: var(--accent-soft); box-shadow: var(--shadow);
+}
+.export-emoji { flex: none; width: 26px; height: 26px; display: grid; place-items: center; font-size: 17px; }
+.export-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.export-text b { font-size: 12.5px; }
+.export-text small { font-size: 11px; color: var(--text-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.export-arrow { flex: none; color: var(--accent); font-weight: 700; }
+.io-drop {
+  display: flex; align-items: center; gap: 10px; padding: 11px 12px;
+  border: 1px dashed var(--border); border-radius: 11px;
+  background: var(--bg-soft); cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.io-drop:hover { border-color: var(--accent); background: var(--accent-soft); }
+.io-drop.disabled { opacity: 0.55; cursor: not-allowed; }
+.io-drop-icon { flex: none; font-size: 22px; }
+.io-drop-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.io-drop-text b { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.io-drop-text small { font-size: 11px; color: var(--text-soft); }
+.io-import-confirm { margin-top: 9px; padding-top: 9px; border-top: 1px dashed var(--border); }
+.io-file-meta { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--text-soft); }
+.io-chip {
+  flex: none; padding: 2px 7px; border-radius: 999px; font-size: 11px;
+  color: var(--accent); background: var(--accent-soft); font-weight: 700;
+}
+.io-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.io-mode-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.io-mode-label { font-size: 11.5px; color: var(--text-soft); }
+.io-mode-row .btn { margin-left: auto; }
+.io-steps {
+  display: flex; flex-wrap: wrap; gap: 16px; margin-top: 12px;
+  padding: 9px 2px 0; border-top: 1px solid var(--border);
+}
+.io-step { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-soft); }
+.io-step i {
+  width: 17px; height: 17px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 10px; font-style: normal; font-weight: 700;
+  color: var(--accent); background: var(--accent-soft);
+}
+.io-result { margin: 8px 0 0; }
+.io-empty {
+  min-height: 160px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px; text-align: center; color: var(--text-soft);
+}
+.io-empty-icon { font-size: 34px; opacity: 0.75; }
+.io-empty b { color: var(--text); font-size: 13.5px; }
+.io-empty span:last-child { font-size: 12px; max-width: 420px; line-height: 1.7; }
+
+/* 导出备份:内嵌在备份页空白区的进度卡(不再悬浮遮挡页面) */
+.export-dock {
+  display: flex; align-items: center; gap: 14px;
+  margin-top: 12px; padding: 13px 14px;
+  border: 1px solid var(--border); border-radius: 14px;
+  background: var(--panel-solid); box-shadow: var(--shadow);
+  animation: exportDockIn 0.22s ease-out;
+}
+@keyframes exportDockIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.export-ring { position: relative; flex: none; width: 62px; height: 62px; }
+.export-ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.export-ring circle { fill: none; stroke-width: 8; }
+.ring-track { stroke: var(--bg-soft); }
+.ring-bar {
+  stroke: var(--accent); stroke-linecap: round;
+  transform-origin: 50px 50px;
+  transition: stroke-dashoffset 0.3s ease;
+}
+.export-ring.busy .ring-bar { animation: exportSpin 1.4s linear infinite; }
+.export-ring.error .ring-bar { stroke: var(--danger); }
+@keyframes exportSpin { to { transform: rotate(360deg); } }
+.ring-pct {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-size: 16px; font-weight: 800; color: var(--text);
+}
+.ring-pct small { font-size: 9px; margin-left: 1px; color: var(--text-soft); }
+.export-dock-info { flex: 1; min-width: 0; }
+.export-dock-title { display: flex; align-items: center; gap: 6px; }
+.export-dock-title b { font-size: 13.5px; }
+.export-stage {
+  flex: none; padding: 1px 7px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 700;
+  color: var(--accent); background: var(--accent-soft);
+}
+.export-stage.ready { color: var(--ok); background: rgba(16, 185, 129, 0.14); }
+.export-stage.error { color: var(--danger); background: rgba(239, 68, 68, 0.12); }
+/* 数据统计胶囊:网站 / 分类 / APP / 广告 */
+.export-stats { flex: none; display: flex; align-items: center; gap: 6px; }
+.export-stat {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 5px 9px; border-radius: 9px;
+  border: 1px solid var(--border); background: var(--bg-soft);
+  font-size: 11px; color: var(--text-soft); white-space: nowrap;
+}
+.export-stat b { font-size: 12.5px; font-weight: 800; color: var(--text); }
+.export-stat-ico { font-size: 12px; line-height: 1; }
+.export-msg { margin: 3px 0; font-size: 12px; color: var(--text); }
+.export-file {
+  display: block; font-size: 11px; color: var(--text-soft);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.export-file em { font-style: normal; color: var(--accent); }
+.export-dock-foot { flex: none; display: flex; gap: 8px; }
+/* 未开始导出时的占位:让空白区有明确含义 */
+.export-slot {
+  margin-top: 12px; min-height: 76px; padding: 14px;
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  border: 1px dashed var(--border); border-radius: 14px;
+  color: var(--text-soft); text-align: center;
+}
+.export-slot-ico { font-size: 18px; opacity: 0.7; }
+.export-slot-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.export-slot-main b { font-size: 12.5px; font-weight: 600; color: var(--text); }
+.export-slot-hint { font-size: 11.5px; color: var(--text-soft); }
+@media (max-width: 720px) {
+  .io-grid { grid-template-columns: 1fr; }
+  .export-dock { flex-wrap: wrap; }
+  .export-dock-foot { order: 3; width: 100%; justify-content: flex-end; }
+  .export-stats { order: 2; width: 100%; flex-wrap: wrap; }
+  /* 小屏:子标签铺满整行,操作按钮换到第二行靠右 */
+  .imp-switch { width: 100%; }
+  .imp-switch-btn { flex: 1; justify-content: center; }
+  .imp-switch-text { flex-direction: row; align-items: baseline; gap: 5px; }
+  .imp-switch-text small { display: none; }
+  .imp-switch-text b { white-space: nowrap; }
+  .imp-head-act { margin-left: 0; }
+  /* 小屏:统计四列紧凑、筛选胶囊单行横滑、搜索独占一行,给日志列表留高度 */
+  .log-sum { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
+  .log-stat { padding: 6px 8px; border-radius: 10px; }
+  .log-stat b { font-size: 15px; }
+  .log-stat span { font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .log-stat.wide b { font-size: 12px; }
+  .log-head-act { margin-left: 0; width: 100%; justify-content: flex-end; }
+  .log-toolbar { gap: 6px; margin-bottom: 8px; }
+  .log-chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 3px; scrollbar-width: none; }
+  .log-chips::-webkit-scrollbar { display: none; }
+  .log-chip { flex: none; height: 26px; padding: 0 9px; font-size: 11.5px; }
+  .log-tools { flex-wrap: wrap; }
+  .log-search { width: 100%; }
+  /* 变更明细:窄屏去掉左缩进,旧值/新值允许换行 */
+  .log-detail { margin-left: 0; padding: 8px 9px; }
+  .log-detail-line > span { width: 40px; }
+  .log-change-k { width: 52px; }
+  .log-change-v { max-width: 100%; }
+  .log-change { gap: 4px; }
 }
 
 /* 广告管理 */
@@ -3820,6 +6424,12 @@ textarea.input.code {
 }
 
 /* 评论管理 */
+.cm-filters { display: flex; align-items: center; gap: 6px; flex: none; }
+.cm-filters .btn { font-size: 12.5px; padding: 5px 10px; white-space: nowrap; }
+@media (max-width: 760px) {
+  .cm-filters { flex: 1 1 auto; overflow-x: auto; }
+  .cm-filters .btn { padding: 5px 8px; font-size: 12px; }
+}
 .cm-loading { text-align: center; padding: 40px 0; color: var(--text-soft); font-size: 13px; }
 .cm-list { display: flex; flex-direction: column; gap: 10px; }
 .cm-row {
@@ -3838,13 +6448,88 @@ textarea.input.code {
   line-height: 1.6; white-space: pre-wrap; word-break: break-word;
 }
 .cm-row.cm-pending { border-color: color-mix(in srgb, #f59e0b 45%, var(--border)); background: color-mix(in srgb, #f59e0b 6%, var(--panel-solid)); }
+.cm-row.cm-hidden {
+  border-style: dashed;
+  border-color: color-mix(in srgb, #6b7280 35%, var(--border));
+  background: color-mix(in srgb, #6b7280 5%, var(--panel-solid));
+}
 .cm-pending-badge {
   padding: 1px 7px; border-radius: 6px; font-size: 11px;
   background: color-mix(in srgb, #f59e0b 18%, transparent); color: #b45309;
 }
+.cm-hidden-badge {
+  padding: 1px 7px; border-radius: 6px; font-size: 11px;
+  background: color-mix(in srgb, #6b7280 16%, transparent); color: #4b5563;
+}
+.cm-restored-badge {
+  padding: 1px 7px; border-radius: 6px; font-size: 11px;
+  background: color-mix(in srgb, #10b981 16%, transparent); color: #047857;
+}
+/* 被点赞数:0 时低对比,有赞时高亮 */
+.cm-likes {
+  padding: 1px 6px; border-radius: 6px; font-size: 11.5px;
+  color: var(--text-soft); border: 1px solid transparent;
+  font-variant-numeric: tabular-nums; opacity: 0.7;
+}
+.cm-likes.hot {
+  opacity: 1; color: #c2410c;
+  background: color-mix(in srgb, #f97316 12%, transparent);
+  border-color: color-mix(in srgb, #f97316 30%, transparent);
+}
 .cm-email, .cm-ip {
   font-size: 11.5px; color: var(--text-soft);
   max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 访客环境:设备 / 系统 / 浏览器 / IP 胶囊 + 可展开详情 */
+.cm-env {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  margin-top: 8px;
+}
+.cm-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 8px; border-radius: 7px;
+  border: 1px solid var(--border); background: var(--bg-soft);
+  font-size: 11.5px; line-height: 1.7; color: var(--text-soft);
+  max-width: 100%;
+}
+.cm-chip-dev {
+  color: var(--text); font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-soft));
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+}
+.cm-chip-ip {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: 320px;
+}
+.cm-chip-ip em { font-style: normal; opacity: 0.82; }
+.cm-chip-off { opacity: 0.72; border-style: dashed; }
+.cm-env-more {
+  padding: 2px 9px; border-radius: 7px; cursor: pointer;
+  border: 1px solid var(--border); background: transparent;
+  color: var(--accent); font-size: 11.5px; line-height: 1.7;
+  transition: all 0.15s;
+}
+.cm-env-more:hover { background: var(--accent-soft); border-color: var(--accent); }
+.cm-env-detail {
+  display: grid; grid-template-columns: 1fr; gap: 4px;
+  margin: 8px 0 0; padding: 9px 11px;
+  border: 1px dashed var(--border); border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-soft) 60%, transparent);
+  font-size: 11.5px;
+}
+.cm-env-detail > div { display: flex; gap: 8px; align-items: flex-start; }
+.cm-env-detail dt {
+  flex: none; width: 74px; color: var(--text-soft);
+}
+.cm-env-detail dd {
+  flex: 1; min-width: 0; margin: 0; color: var(--text);
+  word-break: break-all; line-height: 1.6;
+}
+.cm-mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; }
+@media (max-width: 560px) {
+  .cm-env-detail > div { flex-direction: column; gap: 1px; }
+  .cm-env-detail dt { width: auto; }
 }
 .cm-ops { display: flex; flex-direction: column; gap: 6px; flex: none; }
 .cm-switches { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -3894,5 +6579,70 @@ textarea.input.code {
   .app-form, .site-form { height: auto; overflow: visible; padding-right: 0; }
   .app-preview, .site-preview { height: auto; max-height: none; overflow: visible; }
   .app-form .actions, .site-form .actions { position: static; }
+}
+
+/* ===== 移动端(≤480px)管理面板整体收紧,放大内容区 ===== */
+@media (max-width: 480px) {
+  /* 页面模式面板:缩小外边距与内边距,圆角更贴合窄屏 */
+  .drawer.page {
+    margin: 8px 8px 10px;
+    padding: 14px 14px 16px;
+    border-radius: 14px;
+  }
+  /* 面板标题行:紧凑些 */
+  .drawer.page .head h3 { font-size: 16px; }
+  /* 各 pane 内容区左右不再额外留白 */
+  .drawer.page .pane-body { padding-right: 2px; }
+  /* 统计卡片:指标更紧凑 */
+  .dash-card { padding: 12px; border-radius: 12px; }
+  .dash-kpis { gap: 8px; }
+  .dash-kpi { padding: 10px 10px; }
+  /* WAP 访问统计:5 个指标改 2 列,图标与数字收紧 */
+  .dash-kpis.wap-kpis { gap: 8px; }
+  .wap-kpis .dash-kpi { gap: 7px; padding: 10px 9px; border-radius: 11px; }
+  .wap-kpis .dash-kpi-ico { width: 30px; height: 30px; font-size: 16px; border-radius: 9px; }
+  .wap-kpis .dash-kpi-meta b { font-size: 18px; }
+  .wap-kpis .dash-kpi-meta span { font-size: 10.5px; }
+  /* 趋势图与卡片标题 */
+  .dash-title { font-size: 13px; }
+  .dash-grid { gap: 10px; }
+  .wap-trend { height: 110px; }
+  /* 访问 Top:名次/名称/次数更紧凑 */
+  .wap-top-item { padding: 6px 6px; gap: 7px; font-size: 12px; }
+  .wap-top-n { width: 34px; }
+  /* 地区分布地图:窄屏纵向排布时地图与排行间距收紧 */
+  .wap-map-wrap { gap: 12px; }
+  .wap-map-side { width: 100%; }
+  /* 省份 / 站点详情弹窗:贴近屏幕边缘,留白收紧 */
+  .prov-modal { width: calc(100vw - 20px); max-height: calc(100dvh - 60px); border-radius: 12px; }
+  .prov-modal-head { padding: 12px 14px; }
+  .prov-modal-body { padding: 12px 14px; gap: 12px; }
+  .prov-modal-name { font-size: 15px; }
+  /* 地图悬停提示框窄屏下缩小,避免遮挡 */
+  .target-rank-tip, .wap-tooltip { max-width: 200px; font-size: 11px; padding: 8px 10px; }
+
+  /* ===== 分类管理列表:两行布局,名称不被挤压 ===== */
+  .cat-item, .app-cat-item, .media-cat-item {
+    display: grid !important;
+    grid-template-columns: auto 34px minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    align-items: center;
+    gap: 4px 8px;
+    padding: 9px 10px;
+  }
+  .cat-item > .drag-handle, .app-cat-item > .drag-handle, .media-cat-item > .drag-handle { grid-column: 1; grid-row: 1 / 3; align-self: center; }
+  .cat-item > .cat-badge, .app-cat-item > .cat-badge, .media-cat-item > .cat-badge { grid-column: 2; grid-row: 1 / 3; width: 30px; height: 30px; }
+  .cat-item > .meta, .app-cat-item > .meta, .media-cat-item > .meta { grid-column: 3; grid-row: 1; display: block; }
+  .cat-item > .meta b, .app-cat-item > .meta b, .media-cat-item > .meta b {
+    display: block; font-size: 14px; line-height: 1.4;
+    white-space: normal; overflow: visible; word-break: break-word;
+  }
+  .cat-item > .meta .url, .app-cat-item > .meta .url, .media-cat-item > .meta .url { display: block; font-size: 11.5px; margin-top: 1px; }
+  .cat-item > .cnt-badge, .app-cat-item > .cnt-badge, .media-cat-item > .cnt-badge { grid-column: 4; grid-row: 1; font-size: 11px; padding: 3px 8px; }
+  .cat-item > .ops, .app-cat-item > .ops, .media-cat-item > .ops { grid-column: 3 / 5; grid-row: 2; justify-content: flex-end; }
+  .cat-item > .ops .btn, .app-cat-item > .ops .btn, .media-cat-item > .ops .btn { padding: 5px 14px; }
+  /* 二级分类:标签区左对齐贴齐图标,添加按钮换行独占,避免与标签挤在一起 */
+  .sub-line { padding: 2px 0 8px 8px; gap: 6px; }
+  .sub-line-label { width: 100%; margin-bottom: 1px; }
 }
 </style>

@@ -214,6 +214,15 @@ function timeText(v) {
   return d.toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' });
 }
 
+// 访客环境:分辨率与语言由浏览器提供,设备/浏览器由服务端解析 UA
+function clientEnv() {
+  const w = window.screen?.width || 0;
+  const h = window.screen?.height || 0;
+  return {
+    screen: w && h ? `${w}×${h}` : '',
+    lang: navigator.language || '',
+  };
+}
 async function submit() {
   const text = content.value.trim();
   if (!text) return showToast('写点什么再发布吧');
@@ -232,6 +241,7 @@ async function submit() {
       email: email.value.trim(),
       visitorId: getVisitorId(),
       captchaToken: mainCap.token,
+      ...clientEnv(),
     });
     if (!created.pending) {
       created.likedByMe = false;
@@ -270,6 +280,7 @@ async function submitReply(item) {
       email: email.value.trim(),
       visitorId: getVisitorId(),
       captchaToken: replyCap.token,
+      ...clientEnv(),
     });
     if (!created.pending) {
       created.likedByMe = false;

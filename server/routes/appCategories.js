@@ -4,6 +4,7 @@ import AppSubcategory from '../models/AppSubcategory.js';
 import App from '../models/App.js';
 import Layout from '../models/Layout.js';
 import { requireAuth } from '../middleware/auth.js';
+import { auditHint } from '../middleware/audit.js';
 import { cacheGet, cacheSet, cacheClear } from '../utils/cache.js';
 
 const router = Router();
@@ -86,6 +87,7 @@ router.delete('/:id', requireAuth, async (req, res) => {
   cacheClear('appcats:');
   cacheClear('appsubcats:');
   cacheClear('apps:');
+  auditHint(res, { label: cat.name, detail: '该分类下的 APP 已改为未分类' });
   res.json({ message: '已删除' });
 });
 

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import Subcategory from '../models/Subcategory.js';
 import Site from '../models/Site.js';
 import { requireAuth } from '../middleware/auth.js';
+import { auditHint } from '../middleware/audit.js';
 import { cacheGet, cacheSet, cacheClear } from '../utils/cache.js';
 
 const router = Router();
@@ -66,6 +67,7 @@ router.delete('/:id', requireAuth, async (req, res) => {
   );
   cacheClear('subcats:');
   cacheClear('sites:');
+  auditHint(res, { label: sub.name, detail: '该二级分类下的网站已改为未分组' });
   res.json({ message: '已删除' });
 });
 

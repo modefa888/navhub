@@ -5,9 +5,10 @@ import mongoose from 'mongoose';
 const adSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true, maxlength: 60 }, // 管理备注名,不对外展示
-    type: { type: String, enum: ['image', 'text', 'html', 'card'], default: 'image' }, // card=混入网站网格的模拟卡片
-    position: { type: String, enum: ['banner', 'inline', 'sidebar', 'footer', 'detail', 'detailL', 'detailR'], default: 'banner' },
+    type: { type: String, enum: ['image', 'text', 'html', 'card', 'appcard'], default: 'image' }, // card=混入网站网格,appcard=混入 APP 网格的模拟卡片
+    position: { type: String, enum: ['banner', 'inline', 'sidebar', 'footer', 'detail', 'detailL', 'detailR', 'appinline'], default: 'banner' },
     afterCategory: { type: mongoose.Schema.Types.ObjectId, ref: 'Category', default: null }, // inline 专用:显示在该分类区块之后;为空时回退到第一个分类之后
+    appCategory: { type: String, default: '', trim: true, maxlength: 30 }, // appcard 专用:混入哪个 APP 一级分类的网格;为空回退到第一个 APP 分类
     title: { type: String, default: '', maxlength: 40 },       // text 类型标题
     description: { type: String, default: '', maxlength: 100 }, // text 类型描述
     imageUrl: { type: String, default: '', maxlength: 500 },   // image 类型图片地址

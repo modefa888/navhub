@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import Ad from '../models/Ad.js';
 import { requireAuth } from '../middleware/auth.js';
+import { auditHint } from '../middleware/audit.js';
 import { cacheGet, cacheSet, cacheClear } from '../utils/cache.js';
 
 const router = Router();
@@ -22,7 +23,7 @@ router.get('/all', requireAuth, async (_req, res) => {
 
 // 新建广告
 router.post('/', requireAuth, async (req, res) => {
-  const { name, type, position, afterCategory, title, description, imageUrl, linkUrl, html, enabled, closable, heat, imageOnly } = req.body || {};
+  const { name, type, position, afterCategory, appCategory, title, description, imageUrl, linkUrl, html, enabled, closable, heat, imageOnly } = req.body || {};
   if (!name || !name.trim()) return res.status(400).json({ message: '广告名称不能为空' });
   const max = (await Ad.findOne().sort({ order: -1 }))?.order ?? -1;
   const ad = await Ad.create({
@@ -30,6 +31,7 @@ router.post('/', requireAuth, async (req, res) => {
     type: type || 'image',
     position: position || 'banner',
     afterCategory: afterCategory || null,
+    appCategory: String(appCategory || '').trim().slice(0, 30),
     title: title || '',
     description: description || '',
     imageUrl: imageUrl || '',
@@ -56,7 +58,7 @@ router.put('/reorder', requireAuth, async (req, res) => {
 
 // 更新广告(仅覆盖提交的字段)
 router.put('/:id', requireAuth, async (req, res) => {
-  const { name, type, position, afterCategory, title, description, imageUrl, linkUrl, html, enabled, closable, heat, imageOnly } = req.body || {};
+  const { name, type, position, afterCategory, appCategory, title, description, imageUrl, linkUrl, html, enabled, closable, heat, imageOnly } = req.body || {};
   const ad = await Ad.findByIdAndUpdate(
     req.params.id,
     {
@@ -64,6 +66,7 @@ router.put('/:id', requireAuth, async (req, res) => {
       ...(type && { type }),
       ...(position && { position }),
       ...(afterCategory !== undefined && { afterCategory: afterCategory || null }),
+      ...(appCategory !== undefined && { appCategory: String(appCategory || '').trim().slice(0, 30) }),
       ...(title !== undefined && { title }),
       ...(description !== undefined && { description }),
       ...(imageUrl !== undefined && { imageUrl }),
@@ -86,6 +89,7 @@ router.delete('/:id', requireAuth, async (req, res) => {
   const ad = await Ad.findByIdAndDelete(req.params.id);
   if (!ad) return res.status(404).json({ message: '广告不存在' });
   cacheClear('ads:');
+  auditHint(res, { label: ad.name, detail: ad.title || ad.position });
   res.json({ message: '已删除' });
 });
 

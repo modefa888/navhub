@@ -5,8 +5,10 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import Site from '../models/Site.js';
 import { requireAuth } from '../middleware/auth.js';
+import { auditHint } from '../middleware/audit.js';
 import { fetchSiteMeta } from '../utils/meta.js';
 import { cacheGet, cacheSet, cacheClear } from '../utils/cache.js';
+import { trackWap } from '../utils/wapTrack.js';
 
 const router = Router();
 
@@ -59,6 +61,7 @@ router.get('/fetch-meta', requireAuth, async (req, res) => {
 router.post('/:id/view', async (req, res) => {
   const site = await Site.findByIdAndUpdate(req.params.id, { $inc: { views: 1 } }, { new: true });
   if (!site) return res.status(404).json({ message: '网站不存在' });
+  trackWap({ kind: 'site', targetId: site._id, targetName: site.name, action: 'view', ua: req.headers['user-agent'], req });
   res.json({ views: site.views });
 });
 
@@ -144,6 +147,7 @@ router.post('/:id/click', async (req, res) => {
     { new: true }
   );
   if (!site) return res.status(404).json({ message: '网站不存在' });
+  trackWap({ kind: 'site', targetId: site._id, targetName: site.name, action: 'click', ua: req.headers['user-agent'], req });
   res.json({ clicks: site.clicks, likes: site.likes });
 });
 
@@ -151,6 +155,7 @@ router.post('/:id/click', async (req, res) => {
 router.post('/:id/like', async (req, res) => {
   const site = await Site.findByIdAndUpdate(req.params.id, { $inc: { likes: 1 } }, { new: true });
   if (!site) return res.status(404).json({ message: '网站不存在' });
+  trackWap({ kind: 'site', targetId: site._id, targetName: site.name, action: 'like', ua: req.headers['user-agent'], req });
   res.json({ likes: site.likes });
 });
 
@@ -239,6 +244,7 @@ router.delete('/:id', requireAuth, async (req, res) => {
   cacheClear('sites:');
   cacheClear('categories:');
   cacheClear('site:ping:');
+  auditHint(res, { label: site.name, detail: site.url });
   res.json({ message: '已删除' });
 });
 

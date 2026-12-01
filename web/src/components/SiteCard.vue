@@ -133,4 +133,15 @@ function onDragStart(e) {
   color: #f59e0b;
   text-shadow: 0 1px 4px rgba(245, 158, 11, 0.35);
 }
+
+/* 手机:两列卡片,收紧内边距与字号 */
+@media (max-width: 640px) {
+  .card { padding: 9px 10px; gap: 8px; border-radius: 12px; }
+  .thumb { width: 34px; height: 34px; border-radius: 9px; }
+  .thumb img { width: 20px; height: 20px; }
+  .fallback { font-size: 14px; }
+  .name { font-size: 13px; gap: 4px; }
+  .clicks { font-size: 10px; padding: 1px 5px; border-radius: 6px; }
+  .desc { font-size: 11px; }
+}
 </style>

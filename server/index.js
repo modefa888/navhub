@@ -15,11 +15,17 @@ import adRoutes from './routes/ads.js';
 import appRoutes from './routes/apps.js';
 import appCategoryRoutes from './routes/appCategories.js';
 import appSubcategoryRoutes from './routes/appSubcategories.js';
+import mediaRoutes from './routes/media.js';
+import mediaCategoryRoutes from './routes/mediaCategories.js';
+import mediaSubcategoryRoutes from './routes/mediaSubcategories.js';
 import importRoutes from './routes/import.js';
 import layoutRoutes from './routes/layout.js';
 import commentRoutes from './routes/comments.js';
 import captchaRoutes from './routes/captcha.js';
 import commentSettingsRoutes from './routes/commentSettings.js';
+import opLogRoutes from './routes/oplogs.js';
+import wapStatsRoutes from './routes/wapStats.js';
+import { auditLog } from './middleware/audit.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -43,6 +49,7 @@ fs.mkdirSync(uploadsDir, { recursive: true });
 app.use('/uploads', express.static(uploadsDir, { maxAge: '7d' }));
 
 // API 路由
+app.use('/api', auditLog); // 后台操作审计:先于业务路由挂载,统一记录管理员写操作
 app.use('/api/auth', authRoutes);
 app.use('/api/categories', categoryRoutes);
 app.use('/api/subcategories', subcategoryRoutes);
@@ -51,11 +58,16 @@ app.use('/api/ads', adRoutes);
 app.use('/api/apps', appRoutes);
 app.use('/api/app-categories', appCategoryRoutes);
 app.use('/api/app-subcategories', appSubcategoryRoutes);
+app.use('/api/media', mediaRoutes);
+app.use('/api/media-categories', mediaCategoryRoutes);
+app.use('/api/media-subcategories', mediaSubcategoryRoutes);
 app.use('/api/import', importRoutes);
 app.use('/api/layout', layoutRoutes);
 app.use('/api/comments', commentRoutes);
 app.use('/api/captcha', captchaRoutes);
 app.use('/api/comment-settings', commentSettingsRoutes);
+app.use('/api/oplogs', opLogRoutes);
+app.use('/api/wap-stats', wapStatsRoutes);
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', name: 'NavHub' }));
 
 // 生产模式:托管前端构建产物,SPA 回退

@@ -138,4 +138,14 @@ h2 { margin: 0; font-size: 18px; }
 .pwd { margin-top: 2px; }
 .submit { width: 100%; margin-top: 8px; }
 .back { width: 100%; margin-top: 2px; }
+
+/* 移动端:头部收紧,让管理面板获得更多宽度 */
+@media (max-width: 480px) {
+  .set-head { gap: 8px; padding: 10px 12px; }
+  .brand { gap: 7px; }
+  .logo { width: 30px; height: 30px; font-size: 16px; border-radius: 9px; }
+  .title { font-size: 16px; }
+  .head-tools { gap: 5px; }
+  .head-tools .btn { padding: 5px 8px; font-size: 12px; }
+}
 </style>

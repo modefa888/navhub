@@ -3,13 +3,16 @@ import mongoose from 'mongoose';
 import Comment from '../models/Comment.js';
 import Site from '../models/Site.js';
 import App from '../models/App.js';
+import Media from '../models/Media.js';
 import { requireAuth, optionalAuth } from '../middleware/auth.js';
+import { auditHint } from '../middleware/audit.js';
 import { consumeCaptchaToken } from './captcha.js';
 import { getCommentSettings, canPost, markPosted, canPostByIp, markPostedByIp } from './commentSettings.js';
+import { describeClient, clientIp, lookupIpGeo } from '../utils/clientInfo.js';
 
 const router = Router();
 
-const TARGET_MODELS = { site: Site, app: App };
+const TARGET_MODELS = { site: Site, app: App, media: Media };
 const cleanText = (v, max) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 // withAdmin=true 时额外返回邮箱 / IP / 审核状态(仅管理端)
@@ -31,7 +34,21 @@ function toDto(doc, replies = [], withAdmin = false) {
     ...(withAdmin ? {
       email: doc.email || '',
       ip: doc.ip || '',
+      ipGeo: doc.ipGeo || '',
       status: doc.status || 'approved',
+      hiddenAt: doc.hiddenAt || null,
+      restoredAt: doc.restoredAt || null,
+      restoredBy: doc.restoredBy || '',
+      visitorId: doc.visitorId || '',
+      // 访客环境:设备 / 系统 / 浏览器 / UA,老评论没有这些字段则为空
+      device: doc.device || '',
+      deviceKey: doc.deviceKey || '',
+      os: doc.os || '',
+      browser: doc.browser || '',
+      ua: doc.ua || '',
+      referer: doc.referer || '',
+      screen: doc.screen || '',
+      lang: doc.lang || '',
     } : {}),
   };
 }
@@ -45,7 +62,7 @@ router.get('/', async (req, res) => {
   const exists = await TARGET_MODELS[targetType].exists({ _id: targetId });
   if (!exists) return res.status(404).json({ message: '目标不存在' });
 
-  const docs = await Comment.find({ targetType, targetId, status: { $ne: 'pending' } })
+  const docs = await Comment.find({ targetType, targetId, status: { $nin: ['pending', 'hidden'] } })
     .sort({ createdAt: 1 })
     .lean();
   const byId = new Map(docs.map((d) => [String(d._id), toDto(d)]));
@@ -60,18 +77,21 @@ router.get('/', async (req, res) => {
   res.json(roots);
 });
 
-// 管理端:全部评论列表(含所属网站/APP 名称)
+// 管理端:全部评论列表(含所属网站/APP/影视名称)
 router.get('/all', requireAuth, async (_req, res) => {
   const docs = await Comment.find().sort({ createdAt: -1 }).lean();
   const siteIds = [...new Set(docs.filter((d) => d.targetType === 'site').map((d) => String(d.targetId)))];
   const appIds = [...new Set(docs.filter((d) => d.targetType === 'app').map((d) => String(d.targetId)))];
-  const [sites, apps] = await Promise.all([
+  const mediaIds = [...new Set(docs.filter((d) => d.targetType === 'media').map((d) => String(d.targetId)))];
+  const [sites, apps, medias] = await Promise.all([
     siteIds.length ? Site.find({ _id: { $in: siteIds } }).select('name').lean() : [],
     appIds.length ? App.find({ _id: { $in: appIds } }).select('name').lean() : [],
+    mediaIds.length ? Media.find({ _id: { $in: mediaIds } }).select('name').lean() : [],
   ]);
   const names = new Map([
     ...sites.map((s) => [`site:${s._id}`, s.name]),
     ...apps.map((a) => [`app:${a._id}`, a.name]),
+    ...medias.map((m) => [`media:${m._id}`, m.name]),
   ]);
   res.json(docs.map((d) => ({
     ...toDto(d, [], true),
@@ -110,7 +130,7 @@ router.post('/', optionalAuth, async (req, res) => {
     return res.status(429).json({ message: `发布太频繁,请 ${settings.interval} 秒后再试` });
   }
   // 真实 IP:优先取反向代理头,便于按 IP 限流
-  const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.ip || '';
+  const ip = clientIp(req);
   if (!canPostByIp(ip, settings.ipLimit)) {
     return res.status(429).json({ message: `同一网络每小时最多评论 ${settings.ipLimit} 条,请稍后再试` });
   }
@@ -131,6 +151,8 @@ router.post('/', optionalAuth, async (req, res) => {
   const author = isAdmin ? cleanText(req.user?.username, 24) || '管理员' : cleanText(nickname, 24) || '匿名访客';
   // 开启审核后,访客评论先进入 pending;管理员本人发言直接通过
   const status = settings.moderation && !isAdmin ? 'pending' : 'approved';
+  // 访客环境:从 UA 解析设备 / 系统 / 浏览器,UA 原文一并留存备查
+  const env = describeClient(req.headers['user-agent'] || '');
   const doc = await Comment.create({
     targetType,
     targetId,
@@ -141,20 +163,54 @@ router.post('/', optionalAuth, async (req, res) => {
     replyTo: parent ? cleanText(replyTo || parent.author, 24) : '',
     visitorId: vid,
     ip,
+    ua: env.ua,
+    device: env.device,
+    deviceKey: env.deviceKey,
+    os: env.os,
+    browser: env.browser,
+    referer: cleanText(req.headers.referer || '', 300),
+    screen: cleanText(req.body?.screen, 24),
+    lang: cleanText(req.body?.lang, 40),
     status,
     isAdmin,
   });
+  // IP 归属地异步补写:查不到就留空,不阻塞评论返回
+  lookupIpGeo(ip)
+    .then((geo) => (geo ? Comment.updateOne({ _id: doc._id }, { $set: { ipGeo: geo } }) : null))
+    .catch(() => {});
   markPosted(vid);
   markPostedByIp(ip);
   res.status(201).json({ ...toDto(doc), pending: status === 'pending' });
 });
 
-// 审核:通过 / 撤回(管理员)
+// 审核 / 隐藏 / 恢复显示(管理员)
+const STATUS_SET = new Set(['approved', 'pending', 'hidden']);
 router.patch('/:id/status', requireAuth, async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ message: '参数错误' });
-  const status = req.body?.status === 'pending' ? 'pending' : 'approved';
-  const doc = await Comment.findByIdAndUpdate(req.params.id, { status }, { new: true });
+  const status = STATUS_SET.has(req.body?.status) ? req.body.status : 'approved';
+  const doc = await Comment.findById(req.params.id);
   if (!doc) return res.status(404).json({ message: '评论不存在' });
+
+  const prev = doc.status || 'approved';
+  doc.status = status;
+  if (status === 'hidden') {
+    doc.hiddenAt = new Date();
+    doc.restoredAt = null;
+    doc.restoredBy = '';
+  } else if (status === 'approved' && (prev === 'hidden' || prev === 'pending')) {
+    // 从隐藏 / 待审放出来:记录恢复时间与操作人,后台显示「已恢复显示」
+    doc.restoredAt = new Date();
+    doc.restoredBy = cleanText(req.user?.username, 40);
+    doc.hiddenAt = null;
+  }
+  await doc.save();
+
+  const actionText = status === 'hidden' ? '隐藏' : status === 'pending' ? '标记待审'
+    : prev === 'hidden' ? '恢复显示' : prev === 'pending' ? '审核通过' : '设为显示';
+  auditHint(res, {
+    label: doc.author,
+    detail: `${actionText} · ${String(doc.content || '').slice(0, 60)}`,
+  });
   res.json(toDto(doc, [], true));
 });
 
@@ -177,6 +233,7 @@ router.delete('/:id', requireAuth, async (req, res) => {
   const doc = await Comment.findById(req.params.id);
   if (!doc) return res.status(404).json({ message: '评论不存在' });
   await Comment.deleteMany({ $or: [{ _id: doc._id }, { parentId: doc._id }] });
+  auditHint(res, { label: doc.author, detail: String(doc.content || '').slice(0, 60) });
   res.json({ message: '已删除' });
 });
 

@@ -4,31 +4,31 @@ import { store, homeSections, showToast } from '../store.js';
 import { api } from '../api.js';
 import AdZone from './AdZone.vue';
 
-// 侧栏与首页区块顺序一致:网站分类 + APP 分类 混排
+// 侧栏与首页区块顺序一致:网站分类 + APP 分类 + 影视分类混排
 const items = computed(() =>
-  homeSections.value.map((s) =>
-    s.type === 'cat'
-      ? {
-          key: `cat:${s.cat._id}`,
-          jumpId: s.cat._id,
-          icon: s.cat.icon,
-          img: s.cat.image || '',
-          name: s.cat.name,
-          count: s.cat.siteCount || 0,
-          cat: s.cat,
-          isApp: false,
-        }
-      : {
-          key: `appcat:${s.name}`,
-          jumpId: `appcat:${s.name}`,
-          icon: s.meta.emoji || '📱',
-          img: s.meta.icon || '',
-          name: s.name,
-          count: store.apps.filter((a) => (a.category || 'APP 推荐') === s.name).length,
-          cat: null,
-          isApp: true,
-        }
-  )
+  homeSections.value.map((s) => {
+    if (s.type === 'cat') {
+      return {
+        key: `cat:${s.cat._id}`, jumpId: s.cat._id, icon: s.cat.icon,
+        img: s.cat.image || '', name: s.cat.name, count: s.cat.siteCount || 0,
+        cat: s.cat, isApp: false, isMedia: false,
+      };
+    }
+    const isMedia = s.type === 'mediacat';
+    return {
+      key: s.key,
+      jumpId: s.key,
+      icon: s.meta.emoji || (isMedia ? '🎬' : '📱'),
+      img: s.meta.icon || '',
+      name: s.name,
+      count: isMedia
+        ? store.medias.filter((m) => m.category === s.name).length
+        : store.apps.filter((a) => (a.category || 'APP 推荐') === s.name).length,
+      cat: null,
+      isApp: !isMedia,
+      isMedia,
+    };
+  })
 );
 
 function jump(id) {
@@ -89,15 +89,15 @@ function onDrop(e, target) {
         v-for="it in items"
         :key="it.key"
         class="cat"
-        :class="{ active: store.activeCategoryId === it.jumpId, app: it.isApp }"
-        :draggable="store.isAdmin && !it.isApp"
+        :class="{ active: store.activeCategoryId === it.jumpId, app: it.isApp, media: it.isMedia }"
+        :draggable="store.isAdmin && !it.isApp && !it.isMedia"
         @click="jump(it.jumpId)"
-        @dragstart="!it.isApp && onDragStart($event, it.cat)"
+        @dragstart="!it.isApp && !it.isMedia && onDragStart($event, it.cat)"
         @dragover.prevent
         @drop="onDrop($event, it)"
         :title="it.isApp
           ? `${it.name}(APP 分类)· 点击跳到 APP 区块`
-          : (store.isAdmin ? '点击跳转,拖拽可排序' : it.cat.description)"
+          : (it.isMedia ? `${it.name}(影视分类)· 点击跳到影视区块` : (store.isAdmin ? '点击跳转,拖拽可排序' : it.cat.description))"
       >
         <span class="ic">
           <img v-if="it.img" :src="it.img" alt="" class="ic-img" referrerpolicy="no-referrer" />

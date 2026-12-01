@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900" viewBox="0 0 600 900">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#7c3aed"/><stop offset="1" stop-color="#db2777"/></linearGradient></defs>
+<rect width="600" height="900" fill="url(#g)"/><circle cx="440" cy="220" r="150" fill="#fff" opacity=".12"/>
+<circle cx="130" cy="620" r="210" fill="#fff" opacity=".08"/>
+<text x="52" y="150" font-size="120" fill="#fff" opacity=".92">🌃</text>
+<text x="52" y="700" font-size="60" font-weight="700" fill="#fff">夜城来信</text>
+<text x="52" y="760" font-size="26" fill="#fff" opacity=".82">2026 · 中国</text>
+<text x="52" y="830" font-size="20" fill="#fff" opacity=".6">NavHub · 影视分享</text></svg>

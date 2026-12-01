@@ -15,9 +15,9 @@ const props = defineProps({
 // 当前位置的广告列表;override 优先(管理后台实时预览用)
 // inline:显示指定了本分类的广告;未指定分类或分类已被删除的旧数据,回退到第一个分类之后
 const list = computed(() => {
-  if (props.override) return props.override.filter((a) => a.type !== 'card');
-  // 模拟卡片广告由 CategorySection 渲染进网站网格,不占用独立广告位
-  const ads = store.ads.filter((a) => a.position === props.position && a.type !== 'card');
+  if (props.override) return props.override.filter((a) => a.type !== 'card' && a.type !== 'appcard');
+  // 模拟卡片广告由 CategorySection / AppSection 渲染进对应网格,不占用独立广告位
+  const ads = store.ads.filter((a) => a.position === props.position && a.type !== 'card' && a.type !== 'appcard');
   if (props.position !== 'inline') return ads;
   const firstCat = store.categories[0]?._id || '';
   return ads.filter((a) => {
@@ -167,7 +167,15 @@ function trackClick(ad) {
   border: 1px solid var(--border); border-radius: 5px;
   padding: 3px 5px; pointer-events: none;
 }
-.ad-html-wrap .ad-tag { position: static; display: inline-block; margin-top: 4px; }
+/* HTML 广告:「广告」角标叠在横幅内部左上角(桌面与手机一致) */
+.ad-html-wrap .ad-tag {
+  position: absolute; top: 4px; left: 4px;
+  right: auto; bottom: auto; margin: 0;
+  padding: 2px 6px; border-radius: 999px;
+  color: #fff; background: rgba(2, 6, 23, 0.42);
+  border-color: transparent; backdrop-filter: blur(4px);
+  z-index: 2;
+}
 
 /* 侧栏位窄容器里的文字卡片收窄内边距 */
 .sidebar .ad-text { padding: 11px 13px; }
@@ -194,5 +202,29 @@ function trackClick(ad) {
   .ad-text { padding: 11px 12px; gap: 9px; }
   .ad-body b { font-size: 13px; }
   .ad-body i { font-size: 11.5px; }
+
+  /* HTML 广告自适应:内部 flex 横幅允许换行,图片/媒体不超出容器 */
+  .ad-html-wrap { overflow: hidden; position: relative; }
+  /* 「广告」角标叠进横幅内部左上角,不再单独占一行 */
+  .ad-html-wrap .ad-tag {
+    position: absolute; top: 4px; left: 4px;
+    right: auto; bottom: auto; margin: 0;
+    padding: 1px 5px; border-radius: 999px; font-size: 9px;
+    color: #fff; background: rgba(2, 6, 23, 0.42);
+    border-color: transparent; backdrop-filter: blur(4px);
+    z-index: 2;
+  }
+  .ad-html-wrap :deep([style*="display:flex"]) {
+    flex-wrap: wrap !important;
+    row-gap: 6px;
+  }
+  .ad-html-wrap :deep([style*="display:flex"] > *) { max-width: 100%; }
+  .ad-html-wrap :deep(img),
+  .ad-html-wrap :deep(svg),
+  .ad-html-wrap :deep(iframe) {
+    max-width: 100% !important;
+    height: auto;
+  }
+  .ad-zone.adp-footer { margin-bottom: 6px; }
 }
 </style>

@@ -11,6 +11,8 @@ import SettingsPage from './components/SettingsPage.vue';
 import SiteDetail from './components/SiteDetail.vue';
 import AppSection from './components/AppSection.vue';
 import AppDetail from './components/AppDetail.vue';
+import MediaSection from './components/MediaSection.vue';
+import MediaDetail from './components/MediaDetail.vue';
 import HomeSkeleton from './components/HomeSkeleton.vue';
 import DetailSkeleton from './components/DetailSkeleton.vue';
 import ErrorState from './components/ErrorState.vue';
@@ -107,7 +109,7 @@ function watchSections() {
 }
 watch(() => store.favIds.length, () => nextTick(watchSections));
 
-/* ===== History 路由:/site/<id> 详情页,/settings 设置页 ===== */
+/* ===== History 路由:/site|app|media/<id> 详情页,/settings 设置页 ===== */
 const route = ref(location.pathname + location.search);
 window.addEventListener('popstate', () => (route.value = location.pathname + location.search));
 const pathOnly = computed(() => route.value.split('?')[0]);
@@ -180,6 +182,10 @@ onMounted(async () => {
   await checkToken();
   watchSections();
   restoreScrollOnLoad();
+  // 首页访问埋点:打开首页(/ 或根路径)时上报一次,计入「WAP」访问统计
+  if (pathOnly.value === '/' || pathOnly.value === '') {
+    api.homeVisit().catch(() => {});
+  }
 });
 
 /* ===== 加载失败自动重试(跨境网络抖动场景),最多 3 次,间隔 5 秒 ===== */
@@ -217,6 +223,22 @@ const detailApp = computed(() => {
   if (!m) return null;
   return store.apps.find((a) => a._id === m[1]) || null;
 });
+
+// 当前路径对应的影视分享详情(/movie/<id> 作为别名兼容)
+const detailMedia = computed(() => {
+  const m = route.value.match(/^\/(?:media|movie)\/([a-f0-9]{24})$/i);
+  if (!m) return null;
+  return store.medias.find((x) => x._id === m[1]) || null;
+});
+
+// 首页区块(网站分类 / APP 分类 / 影视分类)在移动端 chips 里的 key 与图标
+function sectionKey(s) {
+  return s.type === 'cat' ? s.cat._id : `${s.type}:${s.name}`;
+}
+function sectionIcon(s) {
+  if (s.type === 'cat') return `${s.cat.icon} `;
+  return `${s.meta?.emoji || (s.type === 'mediacat' ? '🎬' : '📱')} `;
+}
 </script>
 
 <template>
@@ -246,27 +268,34 @@ const detailApp = computed(() => {
       @click="jumpTo('favorites')"
     >🌟 我的收藏</button>
     <button
-      v-for="s in homeSections" :key="s.key" class="chip"
-      :class="{ active: store.activeCategoryId === (s.type === 'cat' ? s.cat._id : `appcat:${s.name}`) }"
-      @click="jumpTo(s.type === 'cat' ? s.cat._id : `appcat:${s.name}`)"
+      v-for="s in homeSections" :key="s.key"       class="chip"
+      :class="{ active: store.activeCategoryId === sectionKey(s) }"
+      @click="jumpTo(sectionKey(s))"
     >
       <img
         v-if="s.type === 'cat' && s.cat.image" :src="s.cat.image" alt=""
         class="chip-ic" referrerpolicy="no-referrer"
       />
-      <template v-else>{{ s.type === 'cat' ? `${s.cat.icon} ` : `${s.meta.emoji || '📱'} ` }}</template>
+      <template v-else-if="s.type !== 'cat' && s.meta.icon">
+        <img :src="s.meta.icon" alt="" class="chip-ic" referrerpolicy="no-referrer" />
+      </template>
+      <template v-else>{{ sectionIcon(s) }}</template>
       {{ s.type === 'cat' ? s.cat.name : s.name }}
     </button>
   </div>
 
   <!-- 加载骨架屏:详情页直达时用详情骨架,主页用主页骨架 -->
   <DetailSkeleton
-    v-if="(store.loading && pathOnly.startsWith('/site/') && !detailSite) || (pathOnly.startsWith('/app/') && store.appsLoading && !detailApp)"
+    v-if="(store.loading && pathOnly.startsWith('/site/') && !detailSite)
+      || (pathOnly.startsWith('/app/') && store.appsLoading && !detailApp)
+      || (/^\/(media|movie)\//.test(pathOnly) && store.mediasLoading && !detailMedia)"
   />
 
   <SiteDetail v-else-if="detailSite" :site="detailSite" />
 
   <AppDetail v-else-if="detailApp" :app="detailApp" />
+
+  <MediaDetail v-else-if="detailMedia" :media="detailMedia" />
 
   <!-- 设置页:登录 + 管理面板 -->
   <SettingsPage v-else-if="pathOnly === '/settings'" :route-path="route" />
@@ -286,6 +315,7 @@ const detailApp = computed(() => {
         <!-- 网站分类与各 APP 分类按后台分类列表的混排顺序渲染 -->
         <template v-for="s in homeSections" :key="s.key">
           <AppSection v-if="s.type === 'appcat'" :cat-name="s.name" :meta="s.meta" />
+          <MediaSection v-else-if="s.type === 'mediacat'" :cat-name="s.name" :meta="s.meta" />
           <template v-else>
             <CategorySection
               :category="s.cat" :data-cat-id="s.cat._id"

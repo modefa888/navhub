@@ -15,8 +15,10 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, { method = 'GET', body } = {}) {
+async function request(path, { method = 'GET', body, silent = false } = {}) {
   const headers = { 'Content-Type': 'application/json' };
+  // silent:回撤等批量删除不再生成新的操作日志,避免刷屏
+  if (silent) headers['X-Audit-Skip'] = '1';
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   const resp = await fetch(path, {
@@ -48,10 +50,10 @@ export const api = {
     request(`/api/subcategories${categoryId ? `?categoryId=${categoryId}` : ''}`),
   createSubcategory: (body) => request('/api/subcategories', { method: 'POST', body }),
   updateSubcategory: (id, body) => request(`/api/subcategories/${id}`, { method: 'PUT', body }),
-  deleteSubcategory: (id) => request(`/api/subcategories/${id}`, { method: 'DELETE' }),
+  deleteSubcategory: (id, silent = false) => request(`/api/subcategories/${id}`, { method: 'DELETE', silent }),
   createCategory: (body) => request('/api/categories', { method: 'POST', body }),
   updateCategory: (id, body) => request(`/api/categories/${id}`, { method: 'PUT', body }),
-  deleteCategory: (id) => request(`/api/categories/${id}`, { method: 'DELETE' }),
+  deleteCategory: (id, silent = false) => request(`/api/categories/${id}`, { method: 'DELETE', silent }),
   reorderCategories: (items) => request('/api/categories/reorder', { method: 'PUT', body: { items } }),
 
   sites: (params = {}) => {
@@ -61,7 +63,7 @@ export const api = {
   topSites: (limit = 12) => request(`/api/sites/top?limit=${limit}`),
   createSite: (body) => request('/api/sites', { method: 'POST', body }),
   updateSite: (id, body) => request(`/api/sites/${id}`, { method: 'PUT', body }),
-  deleteSite: (id) => request(`/api/sites/${id}`, { method: 'DELETE' }),
+  deleteSite: (id, silent = false) => request(`/api/sites/${id}`, { method: 'DELETE', silent }),
   reorderSites: (items) => request('/api/sites/reorder', { method: 'PUT', body: { items } }),
   click: (id) => request(`/api/sites/${id}/click`, { method: 'POST' }),
   view: (id) => request(`/api/sites/${id}/view`, { method: 'POST' }),
@@ -74,7 +76,7 @@ export const api = {
   ads: (all = false) => request(all ? '/api/ads/all' : '/api/ads'),
   createAd: (body) => request('/api/ads', { method: 'POST', body }),
   updateAd: (id, body) => request(`/api/ads/${id}`, { method: 'PUT', body }),
-  deleteAd: (id) => request(`/api/ads/${id}`, { method: 'DELETE' }),
+  deleteAd: (id, silent = false) => request(`/api/ads/${id}`, { method: 'DELETE', silent }),
   reorderAds: (items) => request('/api/ads/reorder', { method: 'PUT', body: { items } }),
   adClick: (id) => request(`/api/ads/${id}/click`, { method: 'POST' }),
 
@@ -82,27 +84,52 @@ export const api = {
   appCategories: () => request('/api/app-categories'),
   createAppCategory: (body) => request('/api/app-categories', { method: 'POST', body }),
   updateAppCategory: (id, body) => request(`/api/app-categories/${id}`, { method: 'PUT', body }),
-  deleteAppCategory: (id) => request(`/api/app-categories/${id}`, { method: 'DELETE' }),
+  deleteAppCategory: (id, silent = false) => request(`/api/app-categories/${id}`, { method: 'DELETE', silent }),
   reorderAppCategories: (items) => request('/api/app-categories/reorder', { method: 'PUT', body: { items } }),
   // APP 二级分类
   appSubcategories: (categoryId = '') =>
     request(`/api/app-subcategories${categoryId ? `?categoryId=${categoryId}` : ''}`),
   createAppSubcategory: (body) => request('/api/app-subcategories', { method: 'POST', body }),
   updateAppSubcategory: (id, body) => request(`/api/app-subcategories/${id}`, { method: 'PUT', body }),
-  deleteAppSubcategory: (id) => request(`/api/app-subcategories/${id}`, { method: 'DELETE' }),
+  deleteAppSubcategory: (id, silent = false) => request(`/api/app-subcategories/${id}`, { method: 'DELETE', silent }),
 
   // APP 推荐
   apps: (all = false) => request(all ? '/api/apps/all' : '/api/apps'),
   createApp: (body) => request('/api/apps', { method: 'POST', body }),
   updateApp: (id, body) => request(`/api/apps/${id}`, { method: 'PUT', body }),
-  deleteApp: (id) => request(`/api/apps/${id}`, { method: 'DELETE' }),
+  deleteApp: (id, silent = false) => request(`/api/apps/${id}`, { method: 'DELETE', silent }),
   reorderApps: (items) => request('/api/apps/reorder', { method: 'PUT', body: { items } }),
   appClick: (id) => request(`/api/apps/${id}/click`, { method: 'POST' }),
   appView: (id) => request(`/api/apps/${id}/view`, { method: 'POST' }),
   appLike: (id) => request(`/api/apps/${id}/like`, { method: 'POST' }),
   appUnlike: (id) => request(`/api/apps/${id}/like`, { method: 'DELETE' }),
 
-  // 公共评论区(网站详情页与 APP 详情页共用)
+  // 影视分享分类(与网站 / APP 分类独立)
+  mediaCategories: () => request('/api/media-categories'),
+  createMediaCategory: (body) => request('/api/media-categories', { method: 'POST', body }),
+  updateMediaCategory: (id, body) => request(`/api/media-categories/${id}`, { method: 'PUT', body }),
+  deleteMediaCategory: (id, silent = false) => request(`/api/media-categories/${id}`, { method: 'DELETE', silent }),
+  reorderMediaCategories: (items) => request('/api/media-categories/reorder', { method: 'PUT', body: { items } }),
+  // 影视二级分类
+  mediaSubcategories: (categoryId = '') =>
+    request(`/api/media-subcategories${categoryId ? `?categoryId=${categoryId}` : ''}`),
+  createMediaSubcategory: (body) => request('/api/media-subcategories', { method: 'POST', body }),
+  updateMediaSubcategory: (id, body) => request(`/api/media-subcategories/${id}`, { method: 'PUT', body }),
+  deleteMediaSubcategory: (id, silent = false) => request(`/api/media-subcategories/${id}`, { method: 'DELETE', silent }),
+  reorderMediaSubcategories: (items) => request('/api/media-subcategories/reorder', { method: 'PUT', body: { items } }),
+
+  // 影视分享
+  medias: (all = false) => request(all ? '/api/media/all' : '/api/media'),
+  createMedia: (body) => request('/api/media', { method: 'POST', body }),
+  updateMedia: (id, body) => request(`/api/media/${id}`, { method: 'PUT', body }),
+  deleteMedia: (id, silent = false) => request(`/api/media/${id}`, { method: 'DELETE', silent }),
+  reorderMedias: (items) => request('/api/media/reorder', { method: 'PUT', body: { items } }),
+  mediaClick: (id) => request(`/api/media/${id}/click`, { method: 'POST' }),
+  mediaView: (id) => request(`/api/media/${id}/view`, { method: 'POST' }),
+  mediaLike: (id) => request(`/api/media/${id}/like`, { method: 'POST' }),
+  mediaUnlike: (id) => request(`/api/media/${id}/like`, { method: 'DELETE' }),
+
+  // 公共评论区(网站、APP 与影视详情页共用)
   captcha: () => request('/api/captcha'),
   verifyCaptcha: (id, code) => request('/api/captcha/verify', { method: 'POST', body: { id, code } }),
   comments: (targetType, targetId) =>
@@ -115,9 +142,30 @@ export const api = {
   deleteComment: (id) => request(`/api/comments/${id}`, { method: 'DELETE' }),
   setCommentStatus: (id, status) => request(`/api/comments/${id}/status`, { method: 'PATCH', body: { status } }),
 
+  // 数据备份(JSON):网站 / APP / 广告 的导出与导入
+  importJson: (kind, items, mode, categories) =>
+    request('/api/import/json', { method: 'POST', body: { kind, items, mode, categories } }),
+
   // 首页区块顺序(网站分类 + APP 推荐统一排序)
   layout: (key = 'home') => request(`/api/layout?key=${encodeURIComponent(key)}`),
   saveLayout: (body) => request('/api/layout', { method: 'PUT', body }),
 
-  importBookmarks: (html) => request('/api/import/bookmarks', { method: 'POST', body: { html } }),
+  importBookmarks: (html, name = '') => request('/api/import/bookmarks', { method: 'POST', body: { html, name } }),
+
+  // 管理员操作记录(服务端审计日志)
+  oplogs: (params = {}) => {
+    const qs = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== '' && v !== undefined && v !== null)
+    );
+    return request(`/api/oplogs?${qs}`);
+  },
+  clearOplogs: () => request('/api/oplogs', { method: 'DELETE' }),
+  markOplogReverted: (id) => request(`/api/oplogs/${id}/revert`, { method: 'PATCH' }),
+  // WAP(移动端)数据统计
+  wapStats: () => request('/api/wap-stats'),
+  clearWapStats: () => request('/api/wap-stats', { method: 'DELETE' }),
+  // 单个网站/APP 的访问地区分布
+  wapTargetStats: (id) => request(`/api/wap-stats/target/${id}`),
+  // 首页访问埋点
+  homeVisit: () => request('/api/wap-stats/visit', { method: 'POST' }),
 };

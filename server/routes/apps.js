@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import App from '../models/App.js';
 import { requireAuth } from '../middleware/auth.js';
+import { auditHint } from '../middleware/audit.js';
 import { cacheGet, cacheSet, cacheClear } from '../utils/cache.js';
+import { trackWap } from '../utils/wapTrack.js';
 
 const router = Router();
 
@@ -114,6 +116,7 @@ router.delete('/:id', requireAuth, async (req, res) => {
   const app = await App.findByIdAndDelete(req.params.id);
   if (!app) return res.status(404).json({ message: 'APP 不存在' });
   cacheClear('apps:');
+  auditHint(res, { label: app.name, detail: app.category || '' });
   res.json({ message: '已删除' });
 });
 
@@ -121,6 +124,7 @@ router.delete('/:id', requireAuth, async (req, res) => {
 router.post('/:id/click', async (req, res) => {
   const app = await App.findByIdAndUpdate(req.params.id, { $inc: { clicks: 1 } }, { new: true });
   if (!app) return res.status(404).json({ message: 'APP 不存在' });
+  trackWap({ kind: 'app', targetId: app._id, targetName: app.name, action: 'click', ua: req.headers['user-agent'], req });
   res.json({ clicks: app.clicks });
 });
 
@@ -128,6 +132,7 @@ router.post('/:id/click', async (req, res) => {
 router.post('/:id/view', async (req, res) => {
   const app = await App.findByIdAndUpdate(req.params.id, { $inc: { views: 1 } }, { new: true });
   if (!app) return res.status(404).json({ message: 'APP 不存在' });
+  trackWap({ kind: 'app', targetId: app._id, targetName: app.name, action: 'view', ua: req.headers['user-agent'], req });
   res.json({ views: app.views });
 });
 
@@ -135,6 +140,7 @@ router.post('/:id/view', async (req, res) => {
 router.post('/:id/like', async (req, res) => {
   const app = await App.findByIdAndUpdate(req.params.id, { $inc: { likes: 1 } }, { new: true });
   if (!app) return res.status(404).json({ message: 'APP 不存在' });
+  trackWap({ kind: 'app', targetId: app._id, targetName: app.name, action: 'like', ua: req.headers['user-agent'], req });
   res.json({ likes: app.likes });
 });
 

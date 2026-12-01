@@ -2,6 +2,9 @@
 import { ref, computed } from 'vue';
 import { store } from '../store.js';
 import AppCard from './AppCard.vue';
+import AdAppCard from './AdAppCard.vue';
+import { isAdVisible } from '../composables/useAdClose.js';
+import { slotOf } from '../utils/adSlot.js';
 
 // 首页 APP 区:每个 APP 一级分类一个区块(区块先后顺序由分类页混排决定)
 const props = defineProps({
@@ -12,7 +15,36 @@ const props = defineProps({
 const activeSub = ref(''); // 选中的二级分类
 
 const apps = computed(() => store.apps.filter((a) => (a.category || 'APP 推荐') === props.catName));
-const show = computed(() => !store.keyword.trim() && apps.value.length > 0);
+
+// APP 模拟卡片广告:混入本分类的 APP 网格;未指定分类或分类已删除的旧数据回退到第一个 APP 分类
+const appCatNames = computed(() => {
+  const set = new Set(store.appCategories.map((c) => c.name));
+  store.apps.forEach((a) => { if (a.category) set.add(a.category); });
+  return [...set];
+});
+const firstAppCat = computed(() => appCatNames.value[0] || 'APP 推荐');
+const cardAds = computed(() =>
+  store.ads
+    .filter((a) => a.type === 'appcard' && a.position === 'appinline' && isAdVisible(a))
+    .filter((a) => {
+      const target = (a.appCategory && appCatNames.value.includes(a.appCategory))
+        ? a.appCategory
+        : firstAppCat.value;
+      return target === props.catName;
+    })
+);
+
+// APP 卡片与广告卡片合并为一个列表,广告按随机位置插入
+const gridItems = computed(() => {
+  const arr = list.value.map((a) => ({ kind: 'app', data: a, key: 'a-' + a._id }));
+  cardAds.value.forEach((ad, i) => {
+    const at = Math.min(arr.length, Math.floor(slotOf(ad._id) * (arr.length + 1)) + i);
+    arr.splice(at, 0, { kind: 'ad', data: ad, key: 'ad-' + ad._id });
+  });
+  return arr;
+});
+
+const show = computed(() => !store.keyword.trim() && (apps.value.length > 0 || cardAds.value.length > 0));
 
 // 二级分类 chips:按分类目录里的排序号排列(后台可调整)
 const cats = computed(() => {
@@ -55,8 +87,11 @@ const list = computed(() =>
       >{{ c }}</button>
     </div>
 
-    <div v-if="list.length" class="app-grid">
-      <AppCard v-for="a in list" :key="a._id" :app="a" />
+    <div v-if="gridItems.length" class="app-grid">
+      <template v-for="it in gridItems" :key="it.key">
+        <AppCard v-if="it.kind === 'app'" :app="it.data" />
+        <AdAppCard v-else :ad="it.data" />
+      </template>
     </div>
     <div v-else class="empty">「{{ activeSub || '全部' }}」下还没有 APP</div>
   </section>
