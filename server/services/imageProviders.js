@@ -156,9 +156,9 @@ async function uploadLitterbox(buffer, ext, mime, expiry, dispatcher) {
   };
 }
 
-async function uploadImgbb(buffer, dispatcher) {
-  const key = process.env.IMGBB_API_KEY;
-  if (!key) throw new Error('服务端未配置 IMGBB_API_KEY');
+async function uploadImgbb(buffer, dispatcher, apiKey = '') {
+  const key = String(apiKey || '').trim() || process.env.IMGBB_API_KEY;
+  if (!key) throw new Error('未配置 ImgBB API Key，请在图床设置中填写');
   const form = new FormData();
   form.append('image', buffer.toString('base64'));
   const resp = await postForm(`https://api.imgbb.com/1/upload?key=${encodeURIComponent(key)}`, form, dispatcher);
@@ -177,14 +177,14 @@ function uploadLocal(buffer, ext) {
   return { url: `/uploads/${file}`, permanent: true };
 }
 
-export async function uploadToProvider(provider, { buffer, ext, mime, expiry, proxy = '' }) {
+export async function uploadToProvider(provider, { buffer, ext, mime, expiry, proxy = '', apiKey = '' }) {
   const dispatcher = getDispatcher(proxy);
   switch (provider) {
     case 'freeimage': return uploadFreeimage(buffer, ext, mime, dispatcher);
     case 'tmpfiles': return uploadTmpfiles(buffer, ext, mime, dispatcher);
     case 'catbox': return uploadCatbox(buffer, ext, mime, dispatcher);
     case 'litterbox': return uploadLitterbox(buffer, ext, mime, expiry, dispatcher);
-    case 'imgbb': return uploadImgbb(buffer, dispatcher);
+    case 'imgbb': return uploadImgbb(buffer, dispatcher, apiKey);
     case 'local': return uploadLocal(buffer, ext);
     default: throw new Error(`不支持的图床：${provider}`);
   }

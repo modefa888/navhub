@@ -15,8 +15,8 @@ const loading = ref(false);
 const uploading = ref(false);
 const dragOver = ref(false);
 const keyword = ref('');
-// 图床设置悬浮框
-const settingsOpen = ref(false);
+// 图床页内 tab:上传 / 设置
+const bedTab = ref('upload');
 const settingsRows = ref([]);
 const savingSettings = ref(false);
 
@@ -43,18 +43,19 @@ function openSettings() {
     id: p.id,
     label: p.label,
     proxy: p.proxy || '',
+    apiKey: p.hasApiKey ? '******' : '',
     testing: false,
     testOk: p.available === false ? false : null,
     testedAt: p.testedAt || null,
     lastError: p.lastError || '',
   }));
-  settingsOpen.value = true;
+  bedTab.value = 'settings';
 }
 
 async function testProvider(row) {
   row.testing = true;
   try {
-    const r = await api.imagebedTest(row.id, row.proxy);
+    const r = await api.imagebedTest(row.id, row.proxy, row.apiKey);
     row.testOk = !!r.ok;
     row.testedAt = new Date().toISOString();
     row.lastError = r.ok ? '' : (r.message || '测试失败');
@@ -73,10 +74,12 @@ async function testProvider(row) {
 async function saveSettings() {
   savingSettings.value = true;
   try {
-    await api.saveImagebedConfigs(settingsRows.value.map((r) => ({ provider: r.id, proxy: r.proxy })));
+    await api.saveImagebedConfigs(settingsRows.value.map((r) => ({
+      provider: r.id, proxy: r.proxy, apiKey: r.apiKey,
+    })));
     showToast('图床配置已保存');
     await load();
-    settingsOpen.value = false;
+    bedTab.value = 'upload';
   } catch (e) {
     showToast(e.message || '保存失败');
   } finally {
@@ -238,10 +241,17 @@ defineExpose({ load });
 <template>
   <div class="bed">
     <div class="bed-head">
+      <div class="bed-tabs">
+        <button type="button" class="bed-tab" :class="{ active: bedTab === 'upload' }"
+          @click="bedTab = 'upload'">上传</button>
+        <button type="button" class="bed-tab" :class="{ active: bedTab === 'settings' }"
+          @click="openSettings">设置</button>
+      </div>
       <span class="hint">上传后得到公网直链,可直接用在网站、文章或任何支持图片链接的地方</span>
     </div>
 
     <div class="bed-body">
+      <template v-if="bedTab === 'upload'">
       <div class="providers" role="group" aria-label="选择图床">
         <button v-for="p in providers" :key="p.id" type="button" class="btn"
           :class="{ primary: provider === p.id, unavailable: !p.available }" :disabled="!p.available"
@@ -249,8 +259,6 @@ defineExpose({ load });
           @click="switchProvider(p.id)">
           {{ p.label }}
         </button>
-        <button type="button" class="btn icon settings-btn" title="图床设置：配置代理与测试可用性"
-          @click="openSettings">⚙</button>
       </div>
       <p class="desc" :title="currentProvider?.desc">{{ currentProvider?.desc || '正在加载可用图床…' }}</p>
 
@@ -297,15 +305,11 @@ defineExpose({ load });
           </div>
         </div>
       </div>
-    </div>
+      </template>
 
-    <ConfirmDialog ref="confirmRef" />
-
-    <!-- 图床设置悬浮框 -->
-    <div v-if="settingsOpen" class="overlay settings-overlay" @click.self="settingsOpen = false">
-      <div class="modal settings-modal">
-        <h3>图床设置</h3>
-        <p class="hint">为每个图床单独配置代理地址，点击「测试」上传一张 1×1 图片验证可用性。测试失败的图床会从上方列表置灰。</p>
+      <!-- 设置页(tab 切换) -->
+      <div v-else class="settings-pane">
+        <p class="hint settings-tip">为每个图床配置代理地址（需要密钥的服务还要填 Key），点击「测试」上传一张 1×1 图片验证可用性。测试失败的图床会在「上传」页置灰。</p>
         <div class="setting-list">
           <div v-for="row in settingsRows" :key="row.id" class="setting-row">
             <div class="setting-line">
@@ -319,30 +323,41 @@ defineExpose({ load });
                 placeholder="代理地址，如 http://127.0.0.1:10809；留空用系统代理" />
               <button type="button" class="btn small" :disabled="row.testing" @click="testProvider(row)">测试</button>
             </div>
+            <div v-if="row.id === 'imgbb'" class="setting-line">
+              <input v-model="row.apiKey" class="input" type="password" autocomplete="new-password"
+                placeholder="ImgBB API Key（从 https://api.imgbb.com/ 获取）" />
+            </div>
             <div v-if="row.lastError" class="setting-error hint">{{ row.lastError }}</div>
           </div>
         </div>
-        <div class="actions">
-          <button type="button" class="btn" @click="settingsOpen = false">关闭</button>
+        <div class="settings-actions">
+          <button type="button" class="btn" @click="bedTab = 'upload'">返回上传</button>
           <button type="button" class="btn primary" :disabled="savingSettings" @click="saveSettings">
             {{ savingSettings ? '保存中…' : '保存配置' }}
           </button>
         </div>
       </div>
     </div>
+
+    <ConfirmDialog ref="confirmRef" />
   </div>
 </template>
 
 <style scoped>
 .bed { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .bed-head { flex: none; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.bed-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+.bed-tab {
+  padding: 5px 16px; border: 1px solid var(--border); border-radius: 8px;
+  background: transparent; color: var(--text-soft); font-size: 13px; cursor: pointer;
+}
+.bed-tab.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .bed-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-top: 14px; scrollbar-gutter: stable; }
 .providers { display: flex; flex-wrap: wrap; gap: 8px; min-height: 34px; }
 .providers .btn { padding: 7px 14px; }
 .providers .btn.unavailable, .providers .btn:disabled {
   opacity: 0.42; filter: grayscale(1); cursor: not-allowed;
 }
-.settings-btn { margin-left: auto; padding: 7px 11px; font-size: 15px; line-height: 1; }
 /* 选中态只换边框颜色,始终保留 1px 边框,避免切换时按钮尺寸跳动 */
 .providers .btn,
 .expiry .btn { border: 1px solid var(--border); }
@@ -386,10 +401,9 @@ defineExpose({ load });
 .url { margin-top: 8px; font-size: 12px; font-family: monospace; color: var(--text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .actions { display: flex; gap: 6px; padding: 0 12px 12px; }
 .actions .btn { flex: 1; }
-/* 图床设置悬浮框 */
-.settings-overlay { z-index: 120; background: rgba(2, 6, 23, 0.5); }
-.settings-modal { width: min(620px, 94vw); max-height: 86vh; display: flex; flex-direction: column; }
-.settings-modal > .hint { margin: 4px 0 14px; line-height: 1.6; }
+/* 图床设置页(tab 内) */
+.settings-pane { display: flex; flex-direction: column; min-height: 0; }
+.settings-tip { margin: 0 0 14px; line-height: 1.6; }
 .setting-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 4px; }
 .setting-row { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
 .setting-line { display: flex; align-items: center; gap: 8px; }
@@ -400,8 +414,8 @@ defineExpose({ load });
 .status.ok { background: #2ecc7122; color: #27ae60; }
 .status.bad { background: #e74c3c22; color: var(--danger); }
 .setting-error { margin-top: 6px; color: var(--danger); word-break: break-all; }
-.settings-modal > .actions { padding: 14px 0 0; justify-content: flex-end; }
-.settings-modal > .actions .btn { flex: none; min-width: 96px; }
+.settings-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 14px; flex: none; }
+.settings-actions .btn { flex: none; min-width: 96px; }
 @media (max-width: 720px) {
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .list-head { flex-direction: column; align-items: stretch; }

@@ -79,7 +79,8 @@ export const api = {
   imagebedUpload: (dataUrl, provider, name = '', expiry = '1d') =>
     request('/api/imagebed/upload', { method: 'POST', body: { data: dataUrl, provider, name, expiry } }),
   imagebedDelete: (id) => request(`/api/imagebed/${id}`, { method: 'DELETE' }),
-  imagebedTest: (provider, proxy) => request('/api/imagebed/test', { method: 'POST', body: { provider, proxy } }),
+  imagebedTest: (provider, proxy, apiKey = '') =>
+    request('/api/imagebed/test', { method: 'POST', body: { provider, proxy, apiKey } }),
   saveImagebedConfigs: (items) => request('/api/imagebed/configs', { method: 'PUT', body: { items } }),
 
   ads: (all = false) => request(all ? '/api/ads/all' : '/api/ads'),

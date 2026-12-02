@@ -22,10 +22,11 @@ router.get('/providers', requireAuth, async (_req, res) => {
   const configs = await configsByProvider();
   const items = listProviders().map((p) => {
     const cfg = configs.get(p.id);
-    const baseAvailable = p.id !== 'imgbb' || !!process.env.IMGBB_API_KEY;
+    const baseAvailable = p.id !== 'imgbb' || !!process.env.IMGBB_API_KEY || !!cfg?.apiKey;
     return {
       ...p,
       proxy: cfg?.proxy || '',
+      hasApiKey: p.id === 'imgbb' ? (!!cfg?.apiKey || !!process.env.IMGBB_API_KEY) : undefined,
       testedAt: cfg?.testedAt || null,
       lastError: cfg?.lastError || '',
       // 本地图床不受网络测试影响;其余测试失败后置灰
@@ -37,7 +38,12 @@ router.get('/providers', requireAuth, async (_req, res) => {
 
 // 读取全部图床配置
 router.get('/configs', requireAuth, async (_req, res) => {
-  res.json({ items: await ImageBedConfig.find().lean() });
+  const items = (await ImageBedConfig.find().lean()).map((c) => ({
+    ...c,
+    // 密钥只回传是否设置,避免明文暴露在接口里
+    apiKey: c.apiKey ? '******' : '',
+  }));
+  res.json({ items });
 });
 
 // 保存代理地址(不改动测试结果)
@@ -48,9 +54,13 @@ router.put('/configs', requireAuth, async (req, res) => {
     const provider = String(item?.provider || '').slice(0, 40);
     if (!provider || !listProviders().some((p) => p.id === provider)) continue;
     const proxy = String(item?.proxy || '').trim().slice(0, 300);
+    const rawKey = String(item?.apiKey || '').trim().slice(0, 300);
+    const $set = { proxy };
+    // 传空字符串表示不改动;传 '******' 表示保留原密钥
+    if (rawKey && rawKey !== '******') $set.apiKey = rawKey;
     const doc = await ImageBedConfig.findOneAndUpdate(
       { provider },
-      { $set: { proxy } },
+      { $set },
       { upsert: true, new: true }
     ).lean();
     saved.push(doc);
@@ -62,24 +72,26 @@ router.put('/configs', requireAuth, async (req, res) => {
 router.post('/test', requireAuth, async (req, res) => {
   const provider = String(req.body?.provider || '').slice(0, 40);
   const proxy = String(req.body?.proxy || '').trim().slice(0, 300);
+  const rawKey = String(req.body?.apiKey || '').trim().slice(0, 300);
   if (!listProviders().some((p) => p.id === provider)) {
     return res.status(400).json({ message: '不支持的图床' });
   }
+  const existing = await ImageBedConfig.findOne({ provider }).lean();
+  // '******' 表示沿用已保存的密钥,空字符串表示不改动
+  const apiKey = rawKey && rawKey !== '******' ? rawKey : (existing?.apiKey || '');
+  const $set = { proxy, available: true, testedAt: new Date(), lastError: '' };
+  if (apiKey) $set.apiKey = apiKey;
   try {
     const result = await uploadToProvider(provider, {
-      buffer: TEST_PNG, ext: 'png', mime: 'image/png', expiry: '1h', proxy,
+      buffer: TEST_PNG, ext: 'png', mime: 'image/png', expiry: '1h', proxy, apiKey,
     });
     if (provider === 'local') removeLocalFile(result.url);
-    await ImageBedConfig.findOneAndUpdate(
-      { provider },
-      { $set: { proxy, available: true, testedAt: new Date(), lastError: '' } },
-      { upsert: true, new: true }
-    );
+    await ImageBedConfig.findOneAndUpdate({ provider }, { $set }, { upsert: true, new: true });
     res.json({ ok: true, url: result.url, message: '上传成功，图床可用' });
   } catch (e) {
     await ImageBedConfig.findOneAndUpdate(
       { provider },
-      { $set: { proxy, available: false, testedAt: new Date(), lastError: String(e.message || '测试失败').slice(0, 300) } },
+      { $set: { ...$set, available: false, lastError: String(e.message || '测试失败').slice(0, 300) } },
       { upsert: true, new: true }
     );
     res.json({ ok: false, message: e.message || '测试失败' });
@@ -107,8 +119,9 @@ router.post('/upload', requireAuth, async (req, res) => {
   const mime = `image/${ext}`;
   const configs = await configsByProvider();
   try {
+    const cfg = configs.get(provider);
     const result = await uploadToProvider(provider, {
-      buffer, ext, mime, expiry, proxy: configs.get(provider)?.proxy || '',
+      buffer, ext, mime, expiry, proxy: cfg?.proxy || '', apiKey: cfg?.apiKey || '',
     });
     const item = await Image.create({
       name: String(name || '').slice(0, 200) || `image-${Date.now()}.${ext}`,
