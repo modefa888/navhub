@@ -4,6 +4,7 @@ import { store, navigate, showToast, isLiked, toggleLikeLocal } from '../store.j
 import { api } from '../api.js';
 import { tagColor } from '../utils/tagcolor.js';
 import { categoryPath } from '../utils/categoryRoute.js';
+import { DETAIL_SECTIONS, normalizeSections, normalizeHiddenSections } from '../utils/sectionOrder.js';
 import { marked } from 'marked';
 import AppCard from '../components/apps/AppCard.vue';
 import CommentSection from '../components/comments/CommentSection.vue';
@@ -52,29 +53,10 @@ const PLATFORM = {
 };
 const platform = computed(() => PLATFORM[props.app.platform] || PLATFORM.android);
 // 详情页模块顺序:后台拖拽保存的 sectionOrder,兼容旧数据并按默认相对位置补齐新模块
-const DETAIL_SECTIONS = ['hero', 'details', 'netdisk', 'shots', 'stats', 'actions', 'related', 'comments'];
-const orderedSections = computed(() => {
-  const valid = new Set(DETAIL_SECTIONS);
-  const out = [];
-  (Array.isArray(props.app.sectionOrder) ? props.app.sectionOrder : []).forEach((key) => {
-    if (valid.has(key) && !out.includes(key)) out.push(key);
-  });
-  DETAIL_SECTIONS.forEach((key, idx) => {
-    if (out.includes(key)) return;
-    let at = -1;
-    for (let i = idx - 1; i >= 0; i -= 1) {
-      const found = out.indexOf(DETAIL_SECTIONS[i]);
-      if (found >= 0) { at = found + 1; break; }
-    }
-    if (at < 0) at = Math.min(idx, out.length);
-    out.splice(at, 0, key);
-  });
-  return out;
-});
+const orderedSections = computed(() => normalizeSections(props.app.sectionOrder, DETAIL_SECTIONS.app, 'inPlace'));
 // 后台设置的隐藏模块:统一/独立模式由接口返回生效的 hiddenSections
 const hiddenSections = computed(() => new Set(
-  (Array.isArray(props.app.hiddenSections) ? props.app.hiddenSections : [])
-    .filter((key) => DETAIL_SECTIONS.includes(key))
+  normalizeHiddenSections(props.app.hiddenSections, DETAIL_SECTIONS.app)
 ));
 const visibleSections = computed(() => orderedSections.value.filter((key) => !hiddenSections.value.has(key)));
 // 详情页广告只渲染一次:优先放在相关推荐前;相关推荐被隐藏时放在最后一个可见模块

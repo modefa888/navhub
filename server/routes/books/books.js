@@ -5,7 +5,9 @@ import Layout from '../../models/system/Layout.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { auditHint } from '../../middleware/audit.js';
 import { cacheGet, cacheSet, cacheClear } from '../../utils/cache.js';
+import { CACHE_PREFIX } from '../../utils/cacheKeys.js';
 import { trackWap } from '../../utils/wapTrack.js';
+import { createSectionUtils } from '../../utils/sectionOrder.js';
 
 const router = Router();
 
@@ -30,6 +32,22 @@ function cleanLinks(list, defaultLabel = '参考链接') {
       if (typeof it === 'string') return { label: defaultLabel, url: cleanLinkUrl(it) };
       const url = cleanLinkUrl(it?.url);
       return { label: cleanText(it?.label, 30) || defaultLabel, url };
+    })
+    .filter((it) => it.url)
+    .slice(0, 8);
+}
+
+// 网盘链接：与影视/APP 同口径，保留提取码，最多 8 条
+function cleanNetdiskLinks(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((it) => {
+      if (typeof it === 'string') return { label: '网盘下载', url: cleanLinkUrl(it), code: '' };
+      return {
+        label: cleanText(it?.label, 30) || '网盘下载',
+        url: cleanLinkUrl(it?.url),
+        code: cleanText(it?.code, 20),
+      };
     })
     .filter((it) => it.url)
     .slice(0, 8);
@@ -65,60 +83,14 @@ function cleanTags(tags) {
   return out;
 }
 
-const BOOK_SECTIONS = ['hero', 'toc', 'details', 'player', 'links', 'stats', 'actions', 'related', 'comments'];
-// 详情页模块顺序:过滤未知值/去重,缺失模块按默认相对位置插入
-function cleanSectionOrder(list) {
-  if (!Array.isArray(list)) return undefined;
-  const seen = new Set();
-  const out = [];
-  list.forEach((item) => {
-    const key = String(item ?? '').trim();
-    if (BOOK_SECTIONS.includes(key) && !seen.has(key)) {
-      seen.add(key);
-      out.push(key);
-    }
-  });
-  BOOK_SECTIONS.forEach((key, idx) => {
-    if (seen.has(key)) return;
-    let at = -1;
-    for (let i = idx - 1; i >= 0; i -= 1) {
-      const found = out.indexOf(BOOK_SECTIONS[i]);
-      if (found >= 0) { at = found + 1; break; }
-    }
-    out.splice(at < 0 ? Math.min(idx, out.length) : at, 0, key);
-    seen.add(key);
-  });
-  return out;
-}
-
-// 全站统一顺序存于 Layout(key=book-detail)
-const BOOK_SECTION_LAYOUT_KEY = 'book-detail';
-function normalizeBookSections(value) {
-  const out = cleanSectionOrder(value);
-  return Array.isArray(out) ? out : cleanSectionOrder(BOOK_SECTIONS);
-}
-function cleanHiddenSections(value) {
-  const valid = new Set(BOOK_SECTIONS);
-  const out = [];
-  (Array.isArray(value) ? value : []).forEach((key) => {
-    const k = String(key || '').trim().slice(0, 40);
-    if (valid.has(k) && !out.includes(k)) out.push(k);
-  });
-  return out;
-}
-function withBookSections(doc, globalOrder, globalHidden) {
-  const custom = normalizeBookSections(doc.sectionOrder);
-  const customHidden = cleanHiddenSections(doc.hiddenSections);
-  const useGlobal = doc.useGlobalSections !== false;
-  return {
-    ...doc,
-    useGlobalSections: useGlobal,
-    customSectionOrder: custom,
-    customHiddenSections: customHidden,
-    hiddenSections: useGlobal ? globalHidden : customHidden,
-    sectionOrder: useGlobal ? globalOrder : custom,
-  };
-}
+// 详情页模块顺序与隐藏过滤由公共工具统一实现（inPlace 补齐；非数组写入返回 undefined）
+const {
+  layoutKey: BOOK_SECTION_LAYOUT_KEY,
+  cleanOrder: cleanSectionOrder,
+  cleanHidden: cleanHiddenSections,
+  normalizeOrder: normalizeBookSections,
+  withGlobal: withBookSections,
+} = createSectionUtils('book', { mode: 'inPlace', strictClean: true });
 
 // 从请求体组装可写字段;partial=true 时只带显式提交的字段(用于更新)
 function fieldsOf(body, partial = false) {
@@ -139,6 +111,7 @@ function fieldsOf(body, partial = false) {
     ...(b.details !== undefined && { details: cleanLong(b.details) }),
     ...(b.playLinks !== undefined && { playLinks: cleanLinks(b.playLinks, '在线播放') }),
     ...(b.usePlayer !== undefined && { usePlayer: b.usePlayer === true }),
+    ...(b.netdiskLinks !== undefined && { netdiskLinks: cleanNetdiskLinks(b.netdiskLinks) }),
     ...(b.links !== undefined && { links: cleanLinks(b.links, '参考链接') }),
     ...(b.tags !== undefined && { tags: cleanTags(b.tags) }),
     ...(b.sectionOrder !== undefined && { sectionOrder: cleanSectionOrder(b.sectionOrder) }),
@@ -154,7 +127,7 @@ function fieldsOf(body, partial = false) {
 
 // 公开列表(缓存):仅已上线项,按后台排序号排列
 router.get('/', async (_req, res) => {
-  const cached = cacheGet('books:public');
+  const cached = cacheGet(`${CACHE_PREFIX.book}public`);
   if (cached) return res.json(cached);
   const [docs, layoutDoc] = await Promise.all([
     Book.find({ enabled: true }).sort({ order: 1, createdAt: 1 }).lean(),
@@ -163,7 +136,7 @@ router.get('/', async (_req, res) => {
   const globalOrder = normalizeBookSections(layoutDoc?.sections);
   const globalHidden = cleanHiddenSections(layoutDoc?.hiddenSections);
   const list = docs.map((doc) => withBookSections(doc, globalOrder, globalHidden));
-  cacheSet('books:public', list);
+  cacheSet(`${CACHE_PREFIX.book}public`, list);
   res.json(list);
 });
 
@@ -185,7 +158,7 @@ router.post('/', requireAuth, async (req, res) => {
   if (!data.name) return res.status(400).json({ message: '图书标题不能为空' });
   const max = (await Book.findOne().sort({ order: -1 }))?.order ?? -1;
   const doc = await Book.create({ ...data, order: max + 1 });
-  cacheClear('books:');
+  cacheClear(CACHE_PREFIX.book);
   res.status(201).json(doc);
 });
 
@@ -194,7 +167,7 @@ router.put('/reorder', requireAuth, async (req, res) => {
   const items = req.body?.items;
   if (!Array.isArray(items)) return res.status(400).json({ message: '参数错误' });
   await Promise.all(items.map((it) => Book.findByIdAndUpdate(it._id, { order: it.order })));
-  cacheClear('books:');
+  cacheClear(CACHE_PREFIX.book);
   res.json({ message: '排序已保存' });
 });
 
@@ -204,7 +177,7 @@ router.put('/:id', requireAuth, async (req, res) => {
   const data = fieldsOf(req.body, true);
   const doc = await Book.findByIdAndUpdate(req.params.id, data, { new: true, runValidators: true });
   if (!doc) return res.status(404).json({ message: '图书不存在' });
-  cacheClear('books:');
+  cacheClear(CACHE_PREFIX.book);
   res.json(doc);
 });
 
@@ -212,7 +185,7 @@ router.put('/:id', requireAuth, async (req, res) => {
 router.delete('/:id', requireAuth, async (req, res) => {
   const doc = await Book.findByIdAndDelete(req.params.id);
   if (!doc) return res.status(404).json({ message: '图书不存在' });
-  cacheClear('books:');
+  cacheClear(CACHE_PREFIX.book);
   auditHint(res, { label: doc.name, detail: doc.category || '' });
   res.json({ message: '已删除' });
 });

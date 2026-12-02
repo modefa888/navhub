@@ -1,13 +1,16 @@
 <script setup>
 import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount, h } from 'vue';
 import { store, homeSections, showToast, loadData, logout, navigate } from '../../store.js';
+import {
+  normalizeSections as normalizeSectionsBase,
+  normalizeHiddenSections,
+  sameSectionOrder,
+  sameHiddenSections,
+} from '../../utils/sectionOrder.js';
+import { CATEGORY_TYPES } from '../../utils/categoryRoute.js';
 import SelectMenu from '../common/SelectMenu.vue';
 import ConfirmDialog from '../common/ConfirmDialog.vue';
 import AdZone from '../ads/AdZone.vue';
-import AdCard from '../ads/AdCard.vue';
-import AdAppCard from '../ads/AdAppCard.vue';
-import AdMediaCard from '../ads/AdMediaCard.vue';
-import AdArticleCard from '../ads/AdArticleCard.vue';
 import AdPreviewItem from '../ads/AdPreviewItem.vue';
 import SiteCard from '../sites/SiteCard.vue';
 import AppCard from '../apps/AppCard.vue';
@@ -814,44 +817,8 @@ const APP_SECTIONS = [
   { key: 'related', label: '同类推荐', icon: '🧩' },
   { key: 'comments', label: '评论区', icon: '💬' },
 ];
-function normalizeSections(order, options) {
-  const valid = new Set(options.map((s) => s.key));
-  const out = [];
-  (Array.isArray(order) ? order : []).forEach((key) => {
-    if (valid.has(key) && !out.includes(key)) out.push(key);
-  });
-  // 新增模块按默认相对位置插入,旧数据里不会跑到评论区后面
-  options.forEach((s, idx) => {
-    if (out.includes(s.key)) return;
-    let at = -1;
-    for (let i = idx - 1; i >= 0; i -= 1) {
-      const found = out.indexOf(options[i].key);
-      if (found >= 0) { at = found + 1; break; }
-    }
-    if (at < 0) at = Math.min(idx, out.length);
-    out.splice(at, 0, s.key);
-  });
-  return out;
-}
-function sameSectionOrder(a, b) {
-  return Array.isArray(a) && Array.isArray(b)
-    && a.length === b.length && a.every((key, i) => key === b[i]);
-}
-// 隐藏模块:去重并只保留该类详情页已知模块
-function normalizeHiddenSections(value, options) {
-  const valid = new Set(options.map((s) => s.key));
-  const out = [];
-  (Array.isArray(value) ? value : []).forEach((key) => {
-    if (valid.has(key) && !out.includes(key)) out.push(key);
-  });
-  return out;
-}
-function sameHiddenSections(a, b, options) {
-  return sameSectionOrder(
-    [...normalizeHiddenSections(a, options)].sort(),
-    [...normalizeHiddenSections(b, options)].sort()
-  );
-}
+// section 排序与隐藏过滤统一由 utils/sectionOrder.js 实现；网站/APP 后台沿用 inPlace 补齐。
+const normalizeSections = (order, options) => normalizeSectionsBase(order, options, 'inPlace');
 // APP 网盘链接:名称 / 地址 / 提取码三项,与下载地址独立
 const emptyAppNetdisk = () => ({ label: '百度网盘', url: '', code: '' });
 function normalizeAppNetdisks(list) {
@@ -1710,7 +1677,7 @@ const adCardCatOptions = computed(() => {
 // 当前目标分类所属模块,决定后台预览用哪种卡片外观
 const adCardPreviewKind = computed(() => {
   // 显式卡片样式优先;否则按目标分类推断(影视/文章/APP)
-  if (['site', 'app', 'media', 'article', 'book'].includes(adForm.cardStyle)) return adForm.cardStyle;
+  if (CATEGORY_TYPES.includes(adForm.cardStyle)) return adForm.cardStyle;
   const n = adForm.appCategory;
   if (store.mediaCategories.some((c) => c.name === n)) return 'media';
   if (store.articleCategories.some((c) => c.name === n)) return 'article';

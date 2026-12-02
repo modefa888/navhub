@@ -9,7 +9,9 @@ import { requireAuth } from '../../middleware/auth.js';
 import { auditHint } from '../../middleware/audit.js';
 import { fetchSiteMeta } from '../../utils/meta.js';
 import { cacheGet, cacheSet, cacheClear } from '../../utils/cache.js';
+import { CACHE_PREFIX, CATEGORY_CACHE_PREFIX, GLOBAL_CACHE_PREFIX } from '../../utils/cacheKeys.js';
 import { trackWap } from '../../utils/wapTrack.js';
+import { createSectionUtils } from '../../utils/sectionOrder.js';
 
 const router = Router();
 
@@ -33,42 +35,13 @@ function cleanTags(tags) {
   return out;
 }
 
-// 详情页模块顺序:只接受已知模块,去重并补齐缺失项
-const DETAIL_SECTIONS = ['hero', 'details', 'shot', 'stats', 'actions', 'related', 'comments'];
-function cleanSectionOrder(value) {
-  const valid = new Set(DETAIL_SECTIONS);
-  const out = [];
-  (Array.isArray(value) ? value : []).forEach((key) => {
-    if (valid.has(key) && !out.includes(key)) out.push(key);
-  });
-  DETAIL_SECTIONS.forEach((key) => { if (!out.includes(key)) out.push(key); });
-  return out;
-}
-// 隐藏模块:只接受已知 key,去重
-function cleanHiddenSections(value) {
-  const valid = new Set(DETAIL_SECTIONS);
-  const out = [];
-  (Array.isArray(value) ? value : []).forEach((key) => {
-    const k = String(key || '').trim().slice(0, 40);
-    if (valid.has(k) && !out.includes(k)) out.push(k);
-  });
-  return out;
-}
-// 全站统一顺序与隐藏模块存于 Layout(key=site-detail);旧数据没有时按默认补齐
-const SITE_SECTION_LAYOUT_KEY = 'site-detail';
-function withSiteSections(doc, globalOrder, globalHidden) {
-  const custom = cleanSectionOrder(doc.sectionOrder);
-  const customHidden = cleanHiddenSections(doc.hiddenSections);
-  const useGlobal = doc.useGlobalSections !== false;
-  return {
-    ...doc,
-    useGlobalSections: useGlobal,
-    customSectionOrder: custom,
-    customHiddenSections: customHidden,
-    hiddenSections: useGlobal ? globalHidden : customHidden,
-    sectionOrder: useGlobal ? globalOrder : custom,
-  };
-}
+// 详情页模块顺序与隐藏过滤由公共工具统一实现（append 补齐，保持网站原有行为）
+const {
+  layoutKey: SITE_SECTION_LAYOUT_KEY,
+  cleanOrder: cleanSectionOrder,
+  cleanHidden: cleanHiddenSections,
+  withGlobal: withSiteSections,
+} = createSectionUtils('site', { mode: 'append' });
 
 // 网站列表(公开,缓存):支持关键词搜索与分类过滤,关键词同时匹配标签
 router.get('/', async (req, res) => {
@@ -242,8 +215,8 @@ router.post('/', requireAuth, async (req, res) => {
     useGlobalSections: useGlobalSections !== false,
     order: max + 1,
   });
-  cacheClear('sites:');
-  cacheClear('categories:');
+  cacheClear(CACHE_PREFIX.site);
+  cacheClear(CATEGORY_CACHE_PREFIX.site);
   res.status(201).json(site);
 });
 
@@ -252,7 +225,7 @@ router.put('/reorder', requireAuth, async (req, res) => {
   const items = req.body?.items;
   if (!Array.isArray(items)) return res.status(400).json({ message: '参数错误' });
   await Promise.all(items.map((it) => Site.findByIdAndUpdate(it._id, { order: it.order })));
-  cacheClear('sites:');
+  cacheClear(CACHE_PREFIX.site);
   res.json({ message: '排序已保存' });
 });
 
@@ -281,9 +254,9 @@ router.put('/:id', requireAuth, async (req, res) => {
     { new: true, runValidators: true }
   );
   if (!site) return res.status(404).json({ message: '网站不存在' });
-  cacheClear('sites:');
-  cacheClear('categories:');
-  cacheClear('site:ping:');
+  cacheClear(CACHE_PREFIX.site);
+  cacheClear(CATEGORY_CACHE_PREFIX.site);
+  cacheClear(GLOBAL_CACHE_PREFIX.sitePing);
   res.json(site);
 });
 
@@ -291,9 +264,9 @@ router.put('/:id', requireAuth, async (req, res) => {
 router.delete('/:id', requireAuth, async (req, res) => {
   const site = await Site.findByIdAndDelete(req.params.id);
   if (!site) return res.status(404).json({ message: '网站不存在' });
-  cacheClear('sites:');
-  cacheClear('categories:');
-  cacheClear('site:ping:');
+  cacheClear(CACHE_PREFIX.site);
+  cacheClear(CATEGORY_CACHE_PREFIX.site);
+  cacheClear(GLOBAL_CACHE_PREFIX.sitePing);
   auditHint(res, { label: site.name, detail: site.url });
   res.json({ message: '已删除' });
 });

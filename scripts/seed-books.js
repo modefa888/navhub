@@ -33,6 +33,7 @@ const DEMOS = [
     description: '一场关于星际远航与归途的温柔想象。',
     details: '## 内容简介\n> 当最后一批星际移民启程，领航员在星图之外发现了一段被抹去的信号。\n\n### 推荐理由\n- **想象力**:深空航行与细腻情感交织\n- **主题**:关于告别与重逢的温柔答案\n',
     tags: ['科幻', '治愈'], links: [{ label: '豆瓣读书', url: 'https://book.douban.com/' }],
+    netdiskLinks: [{ label: '百度网盘', url: 'https://pan.baidu.com/s/1demo', code: '8n4k' }],
   },
   {
     slug: 'longriver', name: '长河无声', category: '文学小说', subcategory: '经典',
@@ -124,6 +125,7 @@ async function seed() {
       cover: `/demo-books/${d.slug}.svg`,
       covers: [0, 1, 2].map((i) => `/demo-books/${i === 0 ? d.slug : `${d.slug}-${i + 1}`}.svg`),
       description: d.description, details: d.details, tags: d.tags, links: d.links,
+      ...(d.netdiskLinks ? { netdiskLinks: d.netdiskLinks } : {}),
       enabled: true,
     };
     const exists = await Book.findOne({ name: d.name, category: d.category });

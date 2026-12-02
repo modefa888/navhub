@@ -6,7 +6,9 @@ import Layout from '../../models/system/Layout.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { auditHint } from '../../middleware/audit.js';
 import { cacheGet, cacheSet, cacheClear } from '../../utils/cache.js';
+import { CACHE_PREFIX } from '../../utils/cacheKeys.js';
 import { trackWap } from '../../utils/wapTrack.js';
+import { createSectionUtils } from '../../utils/sectionOrder.js';
 import { parseVodSourceUrl, normalizeVodItem } from '../../utils/vodParser.js';
 
 const router = Router();
@@ -78,51 +80,14 @@ function cleanShots(list) {
   return list.map((s) => String(s ?? '').trim()).filter(Boolean).slice(0, 12);
 }
 
-const MEDIA_SECTIONS = ['hero', 'player', 'share', 'play', 'netdisk', 'details', 'shots', 'stats', 'actions', 'related', 'comments'];
-// 详情页模块顺序:过滤未知值/去重,并补齐未提交的模块,避免前端漏渲染
-function cleanSectionOrder(list) {
-  if (!Array.isArray(list)) return undefined;
-  const seen = new Set();
-  const out = [];
-  list.forEach((item) => {
-    const key = String(item ?? '').trim();
-    if (MEDIA_SECTIONS.includes(key) && !seen.has(key)) {
-      seen.add(key);
-      out.push(key);
-    }
-  });
-  MEDIA_SECTIONS.forEach((key) => { if (!seen.has(key)) out.push(key); });
-  return out;
-}
-
-// 全站统一顺序存于 Layout(key=media-detail)
-const MEDIA_SECTION_LAYOUT_KEY = 'media-detail';
-function normalizeMediaSections(value) {
-  const out = cleanSectionOrder(value);
-  return Array.isArray(out) ? out : cleanSectionOrder(MEDIA_SECTIONS);
-}
-function cleanHiddenSections(value) {
-  const valid = new Set(MEDIA_SECTIONS);
-  const out = [];
-  (Array.isArray(value) ? value : []).forEach((key) => {
-    const k = String(key || '').trim().slice(0, 40);
-    if (valid.has(k) && !out.includes(k)) out.push(k);
-  });
-  return out;
-}
-function withMediaSections(doc, globalOrder, globalHidden) {
-  const custom = normalizeMediaSections(doc.sectionOrder);
-  const customHidden = cleanHiddenSections(doc.hiddenSections);
-  const useGlobal = doc.useGlobalSections !== false;
-  return {
-    ...doc,
-    useGlobalSections: useGlobal,
-    customSectionOrder: custom,
-    customHiddenSections: customHidden,
-    hiddenSections: useGlobal ? globalHidden : customHidden,
-    sectionOrder: useGlobal ? globalOrder : custom,
-  };
-}
+// 详情页模块顺序与隐藏过滤由公共工具统一实现（append 补齐；非数组写入返回 undefined）
+const {
+  layoutKey: MEDIA_SECTION_LAYOUT_KEY,
+  cleanOrder: cleanSectionOrder,
+  cleanHidden: cleanHiddenSections,
+  normalizeOrder: normalizeMediaSections,
+  withGlobal: withMediaSections,
+} = createSectionUtils('media', { mode: 'append', strictClean: true });
 
 // 从请求体组装可写字段;partial=true 时只带显式提交的字段(用于更新)
 function fieldsOf(body, partial = false) {
@@ -163,7 +128,7 @@ function fieldsOf(body, partial = false) {
 
 // 公开列表(缓存):仅已上线项,按后台排序号排列
 router.get('/', async (_req, res) => {
-  const cached = cacheGet('media:public');
+  const cached = cacheGet(`${CACHE_PREFIX.media}public`);
   if (cached) return res.json(cached);
   const [docs, layoutDoc] = await Promise.all([
     Media.find({ enabled: true }).sort({ order: 1, createdAt: 1 }).lean(),
@@ -172,7 +137,7 @@ router.get('/', async (_req, res) => {
   const globalOrder = normalizeMediaSections(layoutDoc?.sections);
   const globalHidden = cleanHiddenSections(layoutDoc?.hiddenSections);
   const list = docs.map((doc) => withMediaSections(doc, globalOrder, globalHidden));
-  cacheSet('media:public', list);
+  cacheSet(`${CACHE_PREFIX.media}public`, list);
   res.json(list);
 });
 
@@ -194,7 +159,7 @@ router.post('/', requireAuth, async (req, res) => {
   if (!data.name) return res.status(400).json({ message: '影视名称不能为空' });
   const max = (await Media.findOne().sort({ order: -1 }))?.order ?? -1;
   const doc = await Media.create({ ...data, order: max + 1 });
-  cacheClear('media:');
+  cacheClear(CACHE_PREFIX.media);
   res.status(201).json(doc);
 });
 
@@ -203,7 +168,7 @@ router.put('/reorder', requireAuth, async (req, res) => {
   const items = req.body?.items;
   if (!Array.isArray(items)) return res.status(400).json({ message: '参数错误' });
   await Promise.all(items.map((it) => Media.findByIdAndUpdate(it._id, { order: it.order })));
-  cacheClear('media:');
+  cacheClear(CACHE_PREFIX.media);
   res.json({ message: '排序已保存' });
 });
 
@@ -239,7 +204,7 @@ router.put('/:id', requireAuth, async (req, res) => {
   const data = fieldsOf(req.body, true);
   const doc = await Media.findByIdAndUpdate(req.params.id, data, { new: true, runValidators: true });
   if (!doc) return res.status(404).json({ message: '影视分享不存在' });
-  cacheClear('media:');
+  cacheClear(CACHE_PREFIX.media);
   res.json(doc);
 });
 
@@ -247,7 +212,7 @@ router.put('/:id', requireAuth, async (req, res) => {
 router.delete('/:id', requireAuth, async (req, res) => {
   const doc = await Media.findByIdAndDelete(req.params.id);
   if (!doc) return res.status(404).json({ message: '影视分享不存在' });
-  cacheClear('media:');
+  cacheClear(CACHE_PREFIX.media);
   auditHint(res, { label: doc.name, detail: doc.category || '' });
   res.json({ message: '已删除' });
 });

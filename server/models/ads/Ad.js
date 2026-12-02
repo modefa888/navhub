@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { CATEGORY_TYPES } from '../../utils/categoryTypes.js';
 
 // 广告位:banner=搜索框下方横幅,inline=分类区块之间,sidebar=侧栏,footer=页脚上方
 // 类型:image=图片 Banner,text=文字卡片,html=自定义代码(支持 AdSense 等脚本)
@@ -24,7 +25,7 @@ const adSchema = new mongoose.Schema(
     rating: { type: Number, default: 0 },         // 影视卡片模拟评分(⭐)
     width: { type: Number, default: 0 },          // 独立广告位自定义宽度(px),0=按广告位自适应
     height: { type: Number, default: 0 },         // 独立广告位自定义高度(px),0=按内容自适应
-    cardStyle: { type: String, enum: ['auto', 'site', 'app', 'media', 'article', 'book'], default: 'auto' }, // appcard 外观:auto=按目标分类推断
+    cardStyle: { type: String, enum: ['auto', ...CATEGORY_TYPES], default: 'auto' }, // appcard 外观:auto=按目标分类推断
     imageOnly: { type: Boolean, default: false }, // card 类型:纯图片显示,不显示标题/描述
     order: { type: Number, default: 0 },
     clicks: { type: Number, default: 0 },

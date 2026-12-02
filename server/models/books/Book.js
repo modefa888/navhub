@@ -1,8 +1,8 @@
 import mongoose from 'mongoose';
+import { DETAIL_SECTIONS, MODEL_DEFAULT_SECTION_ORDER } from '../../utils/sectionOrder.js';
 
 // 图书:标题、封面、作者/来源、发布日期、摘要、Markdown 正文、参考链接与标签
 // 分类名存文本(与 APP / 影视一致),分类目录在 BookCategory / BookSubcategory 中单独维护
-const BOOK_SECTIONS = ['hero', 'toc', 'details', 'player', 'links', 'stats', 'actions', 'related', 'comments'];
 
 const bookSchema = new mongoose.Schema(
   {
@@ -27,6 +27,14 @@ const bookSchema = new mongoose.Schema(
       },
     ],
     usePlayer: { type: Boolean, default: false },
+    // 网盘链接（含提取码），与播放/参考链接独立展示在详情页「网盘资源」模块
+    netdiskLinks: [
+      {
+        label: { type: String, default: '', maxlength: 30 },
+        url: { type: String, default: '', maxlength: 500 },
+        code: { type: String, default: '', maxlength: 20 },
+      },
+    ],
     links: [
       {
         label: { type: String, default: '', maxlength: 30 },
@@ -35,7 +43,7 @@ const bookSchema = new mongoose.Schema(
     ],
     tags: [{ type: String }],
     // 详情页模块显示顺序,由后台预览卡片拖拽生成
-    sectionOrder: { type: [String], default: () => [...BOOK_SECTIONS] },
+    sectionOrder: { type: [String], default: () => [...MODEL_DEFAULT_SECTION_ORDER.book] },
     hiddenSections: { type: [String], default: () => [] },
     useGlobalSections: { type: Boolean, default: true },
     order: { type: Number, default: 0 },
@@ -47,5 +55,5 @@ const bookSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-export const BOOK_DETAIL_SECTIONS = BOOK_SECTIONS;
+export const BOOK_DETAIL_SECTIONS = DETAIL_SECTIONS.book;
 export default mongoose.model('Book', bookSchema);

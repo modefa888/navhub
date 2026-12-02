@@ -2,6 +2,12 @@
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { store, showToast } from '../../store.js';
 import { api } from '../../api.js';
+import {
+  normalizeSections as normalizeSectionsBase,
+  normalizeHiddenSections as normalizeHiddenBase,
+  sameSectionOrder,
+  sameHiddenSections as sameHiddenBase,
+} from '../../utils/sectionOrder.js';
 import { marked } from 'marked';
 import SelectMenu from '../common/SelectMenu.vue';
 import TagInput from '../common/TagInput.vue';
@@ -38,33 +44,11 @@ const SECTION_OPTIONS = [
   { key: 'related', label: '相关推荐', icon: '🧩' },
   { key: 'comments', label: '评论区', icon: '💬' },
 ];
-function normalizeSections(list) {
-  const valid = new Set(SECTION_OPTIONS.map((s) => s.key));
-  const out = [];
-  (Array.isArray(list) ? list : []).forEach((key) => {
-    if (valid.has(key) && !out.includes(key)) out.push(key);
-  });
-  SECTION_OPTIONS.forEach((s) => { if (!out.includes(s.key)) out.push(s.key); });
-  return out;
-}
-function sameSectionOrder(a, b) {
-  return Array.isArray(a) && Array.isArray(b)
-    && a.length === b.length && a.every((key, i) => key === b[i]);
-}
-function normalizeHiddenSections(value) {
-  const valid = new Set(SECTION_OPTIONS.map((s) => s.key));
-  const out = [];
-  (Array.isArray(value) ? value : []).forEach((key) => {
-    if (valid.has(key) && !out.includes(key)) out.push(key);
-  });
-  return out;
-}
-function sameHiddenSections(a, b) {
-  return sameSectionOrder(
-    [...normalizeHiddenSections(a)].sort(),
-    [...normalizeHiddenSections(b)].sort()
-  );
-}
+// 影视后台沿用 append 补齐策略，函数由 utils/sectionOrder.js 统一提供。
+// 局部包装必须绑定 SECTION_OPTIONS：公共 utils 的第二参数是有效 key 列表，不传会得到空数组。
+const normalizeSections = (order) => normalizeSectionsBase(order, SECTION_OPTIONS);
+const normalizeHiddenSections = (value) => normalizeHiddenBase(value, SECTION_OPTIONS);
+const sameHiddenSections = (a, b) => sameHiddenBase(a, b, SECTION_OPTIONS);
 function sectionLabel(key) {
   return SECTION_OPTIONS.find((s) => s.key === key)?.label || key;
 }

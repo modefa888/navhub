@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { MODEL_DEFAULT_SECTION_ORDER } from '../../utils/sectionOrder.js';
 
 const siteSchema = new mongoose.Schema(
   {
@@ -13,12 +14,9 @@ const siteSchema = new mongoose.Schema(
     category: { type: mongoose.Schema.Types.ObjectId, ref: 'Category', required: true, index: true },
     subcategory: { type: String, default: '', maxlength: 30 }, // 二级分类(自由文本,同一级分类下自定义)
     // 详情页模块顺序:后台拖拽保存,旧数据缺少时自动按默认顺序补齐
-    sectionOrder: {
-      type: [String],
-      default: () => ['hero', 'details', 'shot', 'stats', 'actions', 'related', 'comments'],
-    },
+    sectionOrder: { type: [String], default: () => [...MODEL_DEFAULT_SECTION_ORDER.site] },
     // 详情页被隐藏的模块 key(统一模式下由 Layout 决定)
-    hiddenSections: { type: [String], default: [] },
+    hiddenSections: { type: [String], default: () => [] },
     // true(默认):所有网站详情页使用后台设置的统一顺序与显示设置;false:当前网站使用自己的设置
     useGlobalSections: { type: Boolean, default: true },
     order: { type: Number, default: 0 },

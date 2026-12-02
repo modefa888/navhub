@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { MODEL_DEFAULT_SECTION_ORDER } from '../../utils/sectionOrder.js';
 
 // 影视分享:海报、年份/地区/类型、演职员、简介、分享链接与剧照(多张)
 const mediaSchema = new mongoose.Schema(
@@ -42,12 +43,9 @@ const mediaSchema = new mongoose.Schema(
     screenshots: [{ type: String }],                              // 剧照(多张)
     usePlayer: { type: Boolean, default: false },                 // 播放链接在详情页内置播放器直接播放
     // 详情页模块显示顺序,由后台预览卡片拖拽生成
-    sectionOrder: {
-      type: [String],
-      default: ['hero', 'player', 'share', 'play', 'netdisk', 'details', 'shots', 'stats', 'actions', 'related', 'comments'],
-    },
+    sectionOrder: { type: [String], default: () => [...MODEL_DEFAULT_SECTION_ORDER.media] },
     // 详情页被隐藏的模块 key(统一模式下由 Layout 决定)
-    hiddenSections: { type: [String], default: [] },
+    hiddenSections: { type: [String], default: () => [] },
     // true(默认):所有影视详情页使用后台设置的统一顺序与显示设置;false:当前影视使用自己的设置
     useGlobalSections: { type: Boolean, default: true },
     order: { type: Number, default: 0 },

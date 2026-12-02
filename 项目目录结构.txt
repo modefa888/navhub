@@ -77,7 +77,10 @@ navhub/
 │   │   ├── clientInfo.js                # 客户端信息解析
 │   │   ├── auditDiff.js                 # 审计变更差异计算
 │   │   ├── wapTrack.js                  # WAP 埋点写入辅助
-│   │   └── vodParser.js                 # 视频 CMS 详情接口 URL 校验与字段规范化
+│   │   ├── vodParser.js                 # 视频 CMS 详情接口 URL 校验与字段规范化
+│   │   ├── categoryTypes.js             # 五类内容模块枚举（后端单点）
+│   │   ├── cacheKeys.js                 # 五模块缓存前缀集中定义（内容/分类/布局/全局）
+│   │   └── sectionOrder.js              # 详情页模块排序/隐藏过滤（五模块共用）
 │   └── uploads/                         # 运行时上传图片目录（非源码）
 │
 ├── web/                                 # 前端
@@ -114,8 +117,8 @@ navhub/
 │       │   │   └── ErrorState.vue       # 错误 / 空状态
 │       │   ├── ads/                     # 广告组件
 │       │   │   ├── AdZone.vue           # 广告位容器
-│       │   │   ├── AdCard.vue           # 普通广告卡片
-│       │   │   ├── AdAppCard.vue        # APP 形态广告卡片
+│       │   │   ├── AdCard.vue           # 模拟卡片广告(kind 切换 site/app/media/article/book 外观)
+│       │   │   ├── AdZone.vue           # 广告位容器
 │       │   │   └── AdHtmlBox.vue        # HTML 自定义广告
 │       │   ├── sites/                   # 网站展示组件
 │       │   │   ├── SiteCard.vue         # 网站卡片
@@ -133,6 +136,7 @@ navhub/
 │       │   ├── articles/                # 文章展示组件
 │       │   │   ├── ArticleCard.vue      # 文章卡片
 │       │   │   └── ArticleSection.vue   # 文章分类区块
+│       │   │                             # 图文(book)额外支持 netdiskLinks:网盘链接(含提取码)，在详情页独立展示
 │       │   ├── comments/
 │       │   │   └── CommentSection.vue   # 公共评论区（site/app/media/article）
 │       │   └── admin/                   # 管理后台组件
@@ -144,9 +148,11 @@ navhub/
 │       │   └── useCategoryJump.js       # 分类跳转与滚动高亮协同逻辑
 │       └── utils/
 │           ├── adSlot.js                # 广告位插入逻辑
-│           ├── categoryRoute.js         # 分类详情页路由生成/解析（四类共用）
+│           ├── categoryRoute.js         # 分类详情页路由生成/解析（五类共用，CATEGORY_TYPES 为前端枚举单点）
 │           ├── tagcolor.js              # 标签颜色计算
-│           └── chinaMap.js              # 中国地图相关辅助数据/逻辑
+│           ├── chinaMap.js              # 中国地图相关辅助数据/逻辑
+│           ├── sectionOrder.js          # 详情页模块排序/隐藏过滤（五模块共用）
+│           └── netdisk.js               # 网盘服务商识别/复制文本（图文详情页使用）
 │
 ├── scripts/                             # 后端数据处理与演示数据脚本
 │   ├── seed.js                          # 初始化网站分类与示例网站

@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { MODEL_DEFAULT_SECTION_ORDER } from '../../utils/sectionOrder.js';
 
 // APP 推荐:名称、图标、简介、平台、下载地址、运行截图(多张)
 const appSchema = new mongoose.Schema(
@@ -26,12 +27,9 @@ const appSchema = new mongoose.Schema(
     screenshots: [{ type: String }], // 运行截图(多张,详情页横向滚动查看)
     orientation: { type: String, default: 'portrait' }, // 截图方向:portrait 竖屏 / landscape 横屏
     // 详情页模块顺序:后台拖拽保存,旧数据缺少时自动按默认顺序补齐
-    sectionOrder: {
-      type: [String],
-      default: () => ['hero', 'details', 'shots', 'stats', 'actions', 'related', 'comments'],
-    },
+    sectionOrder: { type: [String], default: () => [...MODEL_DEFAULT_SECTION_ORDER.app] },
     // 详情页被隐藏的模块 key(统一模式下由 Layout 决定)
-    hiddenSections: { type: [String], default: [] },
+    hiddenSections: { type: [String], default: () => [] },
     // true(默认):所有 APP 详情页使用后台设置的统一顺序与显示设置;false:当前 APP 使用自己的设置
     useGlobalSections: { type: Boolean, default: true },
     order: { type: Number, default: 0 },

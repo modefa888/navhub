@@ -2,7 +2,7 @@
 import { ref, computed } from 'vue';
 import { store } from '../../store.js';
 import AppCard from './AppCard.vue';
-import AdAppCard from '../ads/AdAppCard.vue';
+import AdCard from '../ads/AdCard.vue';
 import { isAdVisible } from '../../composables/useAdClose.js';
 import { slotOf } from '../../utils/adSlot.js';
 import { cardAdOnPage } from '../../utils/cardAdScope.js';
@@ -92,7 +92,7 @@ const list = computed(() =>
     <div v-if="gridItems.length" class="app-grid">
       <template v-for="it in gridItems" :key="it.key">
         <AppCard v-if="it.kind === 'app'" :app="it.data" />
-        <AdAppCard v-else :ad="it.data" />
+        <AdCard v-else :ad="it.data" kind="app" />
       </template>
     </div>
     <div v-else class="empty">「{{ activeSub || '全部' }}」下还没有 APP</div>

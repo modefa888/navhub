@@ -10,6 +10,7 @@ import Ad from '../../models/ads/Ad.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { auditHint } from '../../middleware/audit.js';
 import { cacheClear } from '../../utils/cache.js';
+import { CACHE_PREFIX, CATEGORY_CACHE_PREFIX, GLOBAL_CACHE_PREFIX } from '../../utils/cacheKeys.js';
 
 const router = Router();
 
@@ -95,8 +96,8 @@ router.post('/bookmarks', requireAuth, async (req, res) => {
     }
   }
 
-  cacheClear('sites:');
-  cacheClear('categories:');
+  cacheClear(CACHE_PREFIX.site);
+  cacheClear(CATEGORY_CACHE_PREFIX.site);
   const message = `导入完成:新增 ${addedCategories} 个分类、${addedSites} 个网站,跳过重复 ${skipped} 条`;
   auditHint(res, {
     label: String(req.body?.name || '书签导入').slice(0, 80),
@@ -124,7 +125,7 @@ const ALLOWED_FIELDS = {
   apps: ['name', 'category', 'subcategory', 'icon', 'description', 'details', 'platform', 'downloadUrl', 'netdiskLinks', 'version', 'size', 'tags', 'screenshots', 'orientation', 'sectionOrder', 'hiddenSections', 'useGlobalSections', 'order', 'enabled', 'views', 'clicks', 'likes'],
   media: ['name', 'category', 'subcategory', 'poster', 'backdrop', 'description', 'details', 'year', 'region', 'type', 'director', 'cast', 'rating', 'duration', 'status', 'links', 'playLinks', 'netdiskLinks', 'tags', 'screenshots', 'usePlayer', 'sectionOrder', 'hiddenSections', 'useGlobalSections', 'order', 'enabled', 'views', 'clicks', 'likes'],
   articles: ['name', 'category', 'subcategory', 'cover', 'author', 'source', 'publishDate', 'description', 'details', 'playLinks', 'usePlayer', 'links', 'tags', 'sectionOrder', 'hiddenSections', 'useGlobalSections', 'order', 'enabled', 'views', 'clicks', 'likes'],
-  books: ['name', 'category', 'subcategory', 'cover', 'covers', 'author', 'translator', 'publisher', 'source', 'publishDate', 'isbn', 'description', 'details', 'playLinks', 'usePlayer', 'links', 'tags', 'sectionOrder', 'hiddenSections', 'useGlobalSections', 'order', 'enabled', 'views', 'clicks', 'likes'],
+  books: ['name', 'category', 'subcategory', 'cover', 'covers', 'author', 'translator', 'publisher', 'source', 'publishDate', 'isbn', 'description', 'details', 'playLinks', 'usePlayer', 'netdiskLinks', 'links', 'tags', 'sectionOrder', 'hiddenSections', 'useGlobalSections', 'order', 'enabled', 'views', 'clicks', 'likes'],
   ads: ['name', 'type', 'position', 'afterCategory', 'appCategory', 'scope', 'title', 'icon', 'description', 'imageUrl', 'linkUrl', 'html', 'enabled', 'startAt', 'endAt', 'closable', 'heat', 'rating', 'width', 'height', 'cardStyle', 'imageOnly', 'order', 'clicks'],
 };
 
@@ -209,8 +210,8 @@ router.post('/json', requireAuth, async (req, res) => {
       inserted = e.result?.insertedCount ?? inserted;
       return res.json({ message: `部分导入:新增 ${inserted} 条,跳过重复 ${skipped} 条,${docs.length - inserted - skipped} 条字段校验未通过`, inserted, skipped });
     }
-    cacheClear('sites:');
-    cacheClear('categories:');
+    cacheClear(CACHE_PREFIX.site);
+    cacheClear(CATEGORY_CACHE_PREFIX.site);
   } else if (kind === 'apps') {
     if (replace) await App.deleteMany({});
     const existing = replace
@@ -231,7 +232,7 @@ router.post('/json', requireAuth, async (req, res) => {
     } catch (e) {
       inserted = e.result?.insertedCount ?? inserted;
     }
-    cacheClear('apps:');
+    cacheClear(CACHE_PREFIX.app);
   } else if (kind === 'media') {
     if (replace) await Media.deleteMany({});
     const existing = replace
@@ -252,7 +253,7 @@ router.post('/json', requireAuth, async (req, res) => {
     } catch (e) {
       inserted = e.result?.insertedCount ?? inserted;
     }
-    cacheClear('media:');
+    cacheClear(CACHE_PREFIX.media);
   } else if (kind === 'articles') {
     if (replace) await Article.deleteMany({});
     const existing = replace
@@ -273,7 +274,7 @@ router.post('/json', requireAuth, async (req, res) => {
     } catch (e) {
       inserted = e.result?.insertedCount ?? inserted;
     }
-    cacheClear('articles:');
+    cacheClear(CACHE_PREFIX.article);
   } else if (kind === 'books') {
     if (replace) await Book.deleteMany({});
     const existing = replace
@@ -294,7 +295,7 @@ router.post('/json', requireAuth, async (req, res) => {
     } catch (e) {
       inserted = e.result?.insertedCount ?? inserted;
     }
-    cacheClear('books:');
+    cacheClear(CACHE_PREFIX.book);
   } else {
     if (replace) await Ad.deleteMany({});
     const existing = replace
@@ -315,7 +316,7 @@ router.post('/json', requireAuth, async (req, res) => {
     } catch (e) {
       inserted = e.result?.insertedCount ?? inserted;
     }
-    cacheClear('ads:');
+    cacheClear(GLOBAL_CACHE_PREFIX.ads);
   }
 
   const message = `导入完成:新增 ${inserted} 条,跳过重复 ${skipped} 条${replace ? '(覆盖模式,原数据已清空)' : ''}`;

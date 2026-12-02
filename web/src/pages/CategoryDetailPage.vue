@@ -4,10 +4,6 @@ import { store, navigate } from '../store.js';
 import { categoryPath } from '../utils/categoryRoute.js';
 import AdZone from '../components/ads/AdZone.vue';
 import AdCard from '../components/ads/AdCard.vue';
-import AdAppCard from '../components/ads/AdAppCard.vue';
-import AdMediaCard from '../components/ads/AdMediaCard.vue';
-import AdArticleCard from '../components/ads/AdArticleCard.vue';
-import AdBookCard from '../components/ads/AdBookCard.vue';
 import { isAdVisible } from '../composables/useAdClose.js';
 import { slotOf } from '../utils/adSlot.js';
 import { cardAdOnPage } from '../utils/cardAdScope.js';
@@ -145,11 +141,7 @@ const cardItems = computed(() => {
 
     <div v-if="cardItems.length" class="card-grid" :class="`grid-${type}`">
       <template v-for="it in cardItems" :key="it.key">
-        <AdCard v-if="it.kind === 'ad' && type === 'site'" :ad="it.data" />
-        <AdAppCard v-else-if="it.kind === 'ad' && type === 'app'" :ad="it.data" />
-        <AdMediaCard v-else-if="it.kind === 'ad' && type === 'media'" :ad="it.data" />
-        <AdBookCard v-else-if="it.kind === 'ad' && type === 'book'" :ad="it.data" />
-        <AdArticleCard v-else-if="it.kind === 'ad'" :ad="it.data" />
+        <AdCard v-if="it.kind === 'ad'" :ad="it.data" :kind="type" />
         <SiteCard v-else-if="type === 'site'" :site="it.data" />
         <AppCard v-else-if="type === 'app'" :app="it.data" />
         <MediaCard v-else-if="type === 'media'" :media="it.data" />

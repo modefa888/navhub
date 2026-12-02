@@ -4,7 +4,9 @@ import Layout from '../../models/system/Layout.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { auditHint } from '../../middleware/audit.js';
 import { cacheGet, cacheSet, cacheClear } from '../../utils/cache.js';
+import { CACHE_PREFIX } from '../../utils/cacheKeys.js';
 import { trackWap } from '../../utils/wapTrack.js';
+import { createSectionUtils } from '../../utils/sectionOrder.js';
 
 const router = Router();
 
@@ -58,56 +60,17 @@ function cleanNetdiskLinks(list) {
     .slice(0, 8);
 }
 
-// 详情页模块顺序:只接受已知模块,去重并补齐缺失项
-// 新增模块(如 netdisk)按默认相对位置插入,避免旧数据里被追加到评论区后面
-const DETAIL_SECTIONS = ['hero', 'details', 'netdisk', 'shots', 'stats', 'actions', 'related', 'comments'];
-function cleanSectionOrder(value) {
-  const valid = new Set(DETAIL_SECTIONS);
-  const out = [];
-  (Array.isArray(value) ? value : []).forEach((key) => {
-    if (valid.has(key) && !out.includes(key)) out.push(key);
-  });
-  DETAIL_SECTIONS.forEach((key, idx) => {
-    if (out.includes(key)) return;
-    let at = -1;
-    for (let i = idx - 1; i >= 0; i -= 1) {
-      const found = out.indexOf(DETAIL_SECTIONS[i]);
-      if (found >= 0) { at = found + 1; break; }
-    }
-    if (at < 0) at = Math.min(idx, out.length);
-    out.splice(at, 0, key);
-  });
-  return out;
-}
-// 隐藏模块:只接受已知 key,去重
-function cleanHiddenSections(value) {
-  const valid = new Set(DETAIL_SECTIONS);
-  const out = [];
-  (Array.isArray(value) ? value : []).forEach((key) => {
-    const k = String(key || '').trim().slice(0, 40);
-    if (valid.has(k) && !out.includes(k)) out.push(k);
-  });
-  return out;
-}
-// 全站统一顺序与隐藏模块存于 Layout(key=app-detail)
-const APP_SECTION_LAYOUT_KEY = 'app-detail';
-function withAppSections(doc, globalOrder, globalHidden) {
-  const custom = cleanSectionOrder(doc.sectionOrder);
-  const customHidden = cleanHiddenSections(doc.hiddenSections);
-  const useGlobal = doc.useGlobalSections !== false;
-  return {
-    ...doc,
-    useGlobalSections: useGlobal,
-    customSectionOrder: custom,
-    customHiddenSections: customHidden,
-    hiddenSections: useGlobal ? globalHidden : customHidden,
-    sectionOrder: useGlobal ? globalOrder : custom,
-  };
-}
+// 详情页模块顺序与隐藏过滤由公共工具统一实现（inPlace 补齐，新增模块按默认相对位置插入）
+const {
+  layoutKey: APP_SECTION_LAYOUT_KEY,
+  cleanOrder: cleanSectionOrder,
+  cleanHidden: cleanHiddenSections,
+  withGlobal: withAppSections,
+} = createSectionUtils('app', { mode: 'inPlace' });
 
 // 公开列表(缓存):仅返回已上线的,按排序号排列
 router.get('/', async (_req, res) => {
-  const cached = cacheGet('apps:public');
+  const cached = cacheGet(`${CACHE_PREFIX.app}public`);
   if (cached) return res.json(cached);
   const [docs, layoutDoc] = await Promise.all([
     App.find({ enabled: true }).sort({ order: 1, createdAt: 1 }).lean(),
@@ -116,7 +79,7 @@ router.get('/', async (_req, res) => {
   const globalOrder = cleanSectionOrder(layoutDoc?.sections);
   const globalHidden = cleanHiddenSections(layoutDoc?.hiddenSections);
   const apps = docs.map((doc) => withAppSections(doc, globalOrder, globalHidden));
-  cacheSet('apps:public', apps);
+  cacheSet(`${CACHE_PREFIX.app}public`, apps);
   res.json(apps);
 });
 
@@ -158,7 +121,7 @@ router.post('/', requireAuth, async (req, res) => {
     enabled: enabled !== false,
     order: max + 1,
   });
-  cacheClear('apps:');
+  cacheClear(CACHE_PREFIX.app);
   res.status(201).json(app);
 });
 
@@ -167,7 +130,7 @@ router.put('/reorder', requireAuth, async (req, res) => {
   const items = req.body?.items;
   if (!Array.isArray(items)) return res.status(400).json({ message: '参数错误' });
   await Promise.all(items.map((it) => App.findByIdAndUpdate(it._id, { order: it.order })));
-  cacheClear('apps:');
+  cacheClear(CACHE_PREFIX.app);
   res.json({ message: '排序已保存' });
 });
 
@@ -199,7 +162,7 @@ router.put('/:id', requireAuth, async (req, res) => {
     { new: true, runValidators: true }
   );
   if (!app) return res.status(404).json({ message: 'APP 不存在' });
-  cacheClear('apps:');
+  cacheClear(CACHE_PREFIX.app);
   res.json(app);
 });
 
@@ -207,7 +170,7 @@ router.put('/:id', requireAuth, async (req, res) => {
 router.delete('/:id', requireAuth, async (req, res) => {
   const app = await App.findByIdAndDelete(req.params.id);
   if (!app) return res.status(404).json({ message: 'APP 不存在' });
-  cacheClear('apps:');
+  cacheClear(CACHE_PREFIX.app);
   auditHint(res, { label: app.name, detail: app.category || '' });
   res.json({ message: '已删除' });
 });

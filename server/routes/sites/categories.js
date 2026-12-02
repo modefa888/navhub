@@ -5,12 +5,13 @@ import Site from '../../models/sites/Site.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { auditHint } from '../../middleware/audit.js';
 import { cacheGet, cacheSet, cacheClear } from '../../utils/cache.js';
+import { CACHE_PREFIX, CATEGORY_CACHE_PREFIX, SUBCATEGORY_CACHE_PREFIX } from '../../utils/cacheKeys.js';
 
 const router = Router();
 
 // 分类列表(公开,缓存):附带各分类网站数量
 router.get('/', async (_req, res) => {
-  const cached = cacheGet('categories:list');
+  const cached = cacheGet(`${CATEGORY_CACHE_PREFIX.site}list`);
   if (cached) return res.json(cached);
   const [categories, counts] = await Promise.all([
     Category.find().sort({ order: 1, createdAt: 1 }).lean(),
@@ -18,7 +19,7 @@ router.get('/', async (_req, res) => {
   ]);
   const countMap = Object.fromEntries(counts.map((c) => [String(c._id), c.count]));
   const result = categories.map((c) => ({ ...c, siteCount: countMap[String(c._id)] || 0 }));
-  cacheSet('categories:list', result);
+  cacheSet(`${CATEGORY_CACHE_PREFIX.site}list`, result);
   res.json(result);
 });
 
@@ -34,7 +35,7 @@ router.post('/', requireAuth, async (req, res) => {
     description: description || '',
     order: max + 1,
   });
-  cacheClear('categories:');
+  cacheClear(CATEGORY_CACHE_PREFIX.site);
   res.status(201).json(category);
 });
 
@@ -45,7 +46,7 @@ router.put('/reorder', requireAuth, async (req, res) => {
   await Promise.all(
     items.map((it) => Category.findByIdAndUpdate(it._id, { order: it.order }))
   );
-  cacheClear('categories:');
+  cacheClear(CATEGORY_CACHE_PREFIX.site);
   res.json({ message: '排序已保存' });
 });
 
@@ -63,7 +64,7 @@ router.put('/:id', requireAuth, async (req, res) => {
     { new: true, runValidators: true }
   );
   if (!category) return res.status(404).json({ message: '分类不存在' });
-  cacheClear('categories:');
+  cacheClear(CATEGORY_CACHE_PREFIX.site);
   res.json(category);
 });
 
@@ -73,9 +74,9 @@ router.delete('/:id', requireAuth, async (req, res) => {
   if (!category) return res.status(404).json({ message: '分类不存在' });
   await Site.deleteMany({ category: req.params.id });
   await Subcategory.deleteMany({ category: req.params.id });
-  cacheClear('categories:');
-  cacheClear('sites:');
-  cacheClear('subcats:');
+  cacheClear(CATEGORY_CACHE_PREFIX.site);
+  cacheClear(CACHE_PREFIX.site);
+  cacheClear(SUBCATEGORY_CACHE_PREFIX.site);
   auditHint(res, { label: category.name, detail: '连同其下网站与二级分类一起删除' });
   res.json({ message: '已删除分类及其下网站、二级分类' });
 });

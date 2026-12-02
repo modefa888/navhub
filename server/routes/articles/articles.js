@@ -5,7 +5,9 @@ import Layout from '../../models/system/Layout.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { auditHint } from '../../middleware/audit.js';
 import { cacheGet, cacheSet, cacheClear } from '../../utils/cache.js';
+import { CACHE_PREFIX } from '../../utils/cacheKeys.js';
 import { trackWap } from '../../utils/wapTrack.js';
+import { createSectionUtils } from '../../utils/sectionOrder.js';
 
 const router = Router();
 
@@ -49,60 +51,14 @@ function cleanTags(tags) {
   return out;
 }
 
-const ARTICLE_SECTIONS = ['hero', 'toc', 'details', 'player', 'links', 'stats', 'actions', 'related', 'comments'];
-// 详情页模块顺序:过滤未知值/去重,缺失模块按默认相对位置插入
-function cleanSectionOrder(list) {
-  if (!Array.isArray(list)) return undefined;
-  const seen = new Set();
-  const out = [];
-  list.forEach((item) => {
-    const key = String(item ?? '').trim();
-    if (ARTICLE_SECTIONS.includes(key) && !seen.has(key)) {
-      seen.add(key);
-      out.push(key);
-    }
-  });
-  ARTICLE_SECTIONS.forEach((key, idx) => {
-    if (seen.has(key)) return;
-    let at = -1;
-    for (let i = idx - 1; i >= 0; i -= 1) {
-      const found = out.indexOf(ARTICLE_SECTIONS[i]);
-      if (found >= 0) { at = found + 1; break; }
-    }
-    out.splice(at < 0 ? Math.min(idx, out.length) : at, 0, key);
-    seen.add(key);
-  });
-  return out;
-}
-
-// 全站统一顺序存于 Layout(key=article-detail)
-const ARTICLE_SECTION_LAYOUT_KEY = 'article-detail';
-function normalizeArticleSections(value) {
-  const out = cleanSectionOrder(value);
-  return Array.isArray(out) ? out : cleanSectionOrder(ARTICLE_SECTIONS);
-}
-function cleanHiddenSections(value) {
-  const valid = new Set(ARTICLE_SECTIONS);
-  const out = [];
-  (Array.isArray(value) ? value : []).forEach((key) => {
-    const k = String(key || '').trim().slice(0, 40);
-    if (valid.has(k) && !out.includes(k)) out.push(k);
-  });
-  return out;
-}
-function withArticleSections(doc, globalOrder, globalHidden) {
-  const custom = normalizeArticleSections(doc.sectionOrder);
-  const customHidden = cleanHiddenSections(doc.hiddenSections);
-  const useGlobal = doc.useGlobalSections !== false;
-  return {
-    ...doc,
-    useGlobalSections: useGlobal,
-    customSectionOrder: custom,
-    customHiddenSections: customHidden,
-    hiddenSections: useGlobal ? globalHidden : customHidden,
-    sectionOrder: useGlobal ? globalOrder : custom,
-  };
-}
+// 详情页模块顺序与隐藏过滤由公共工具统一实现（inPlace 补齐；非数组写入返回 undefined）
+const {
+  layoutKey: ARTICLE_SECTION_LAYOUT_KEY,
+  cleanOrder: cleanSectionOrder,
+  cleanHidden: cleanHiddenSections,
+  normalizeOrder: normalizeArticleSections,
+  withGlobal: withArticleSections,
+} = createSectionUtils('article', { mode: 'inPlace', strictClean: true });
 
 // 从请求体组装可写字段;partial=true 时只带显式提交的字段(用于更新)
 function fieldsOf(body, partial = false) {
@@ -134,7 +90,7 @@ function fieldsOf(body, partial = false) {
 
 // 公开列表(缓存):仅已上线项,按后台排序号排列
 router.get('/', async (_req, res) => {
-  const cached = cacheGet('articles:public');
+  const cached = cacheGet(`${CACHE_PREFIX.article}public`);
   if (cached) return res.json(cached);
   const [docs, layoutDoc] = await Promise.all([
     Article.find({ enabled: true }).sort({ order: 1, createdAt: 1 }).lean(),
@@ -143,7 +99,7 @@ router.get('/', async (_req, res) => {
   const globalOrder = normalizeArticleSections(layoutDoc?.sections);
   const globalHidden = cleanHiddenSections(layoutDoc?.hiddenSections);
   const list = docs.map((doc) => withArticleSections(doc, globalOrder, globalHidden));
-  cacheSet('articles:public', list);
+  cacheSet(`${CACHE_PREFIX.article}public`, list);
   res.json(list);
 });
 
@@ -165,7 +121,7 @@ router.post('/', requireAuth, async (req, res) => {
   if (!data.name) return res.status(400).json({ message: '文章标题不能为空' });
   const max = (await Article.findOne().sort({ order: -1 }))?.order ?? -1;
   const doc = await Article.create({ ...data, order: max + 1 });
-  cacheClear('articles:');
+  cacheClear(CACHE_PREFIX.article);
   res.status(201).json(doc);
 });
 
@@ -174,7 +130,7 @@ router.put('/reorder', requireAuth, async (req, res) => {
   const items = req.body?.items;
   if (!Array.isArray(items)) return res.status(400).json({ message: '参数错误' });
   await Promise.all(items.map((it) => Article.findByIdAndUpdate(it._id, { order: it.order })));
-  cacheClear('articles:');
+  cacheClear(CACHE_PREFIX.article);
   res.json({ message: '排序已保存' });
 });
 
@@ -184,7 +140,7 @@ router.put('/:id', requireAuth, async (req, res) => {
   const data = fieldsOf(req.body, true);
   const doc = await Article.findByIdAndUpdate(req.params.id, data, { new: true, runValidators: true });
   if (!doc) return res.status(404).json({ message: '文章不存在' });
-  cacheClear('articles:');
+  cacheClear(CACHE_PREFIX.article);
   res.json(doc);
 });
 
@@ -192,7 +148,7 @@ router.put('/:id', requireAuth, async (req, res) => {
 router.delete('/:id', requireAuth, async (req, res) => {
   const doc = await Article.findByIdAndDelete(req.params.id);
   if (!doc) return res.status(404).json({ message: '文章不存在' });
-  cacheClear('articles:');
+  cacheClear(CACHE_PREFIX.article);
   auditHint(res, { label: doc.name, detail: doc.category || '' });
   res.json({ message: '已删除' });
 });

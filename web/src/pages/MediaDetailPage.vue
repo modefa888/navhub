@@ -4,6 +4,7 @@ import { store, navigate, showToast, isLiked, toggleLikeLocal } from '../store.j
 import { api } from '../api.js';
 import { tagColor } from '../utils/tagcolor.js';
 import { categoryPath } from '../utils/categoryRoute.js';
+import { DETAIL_SECTIONS, normalizeSections, normalizeHiddenSections } from '../utils/sectionOrder.js';
 import { marked } from 'marked';
 import MediaCard from '../components/media/MediaCard.vue';
 import MediaPlayer from '../components/media/MediaPlayer.vue';
@@ -24,20 +25,10 @@ const statusStyle = computed(() => {
 });
 
 // 详情页模块顺序:后台拖拽保存的 sectionOrder,兼容旧数据并自动补齐新模块
-const DETAIL_SECTIONS = ['hero', 'player', 'share', 'play', 'netdisk', 'details', 'shots', 'stats', 'actions', 'related', 'comments'];
-const orderedSections = computed(() => {
-  const valid = new Set(DETAIL_SECTIONS);
-  const out = [];
-  (Array.isArray(props.media.sectionOrder) ? props.media.sectionOrder : []).forEach((key) => {
-    if (valid.has(key) && !out.includes(key)) out.push(key);
-  });
-  DETAIL_SECTIONS.forEach((key) => { if (!out.includes(key)) out.push(key); });
-  return out;
-});
+const orderedSections = computed(() => normalizeSections(props.media.sectionOrder, DETAIL_SECTIONS.media));
 // 后台设置的隐藏模块:统一/独立模式由接口返回生效的 hiddenSections
 const hiddenSections = computed(() => new Set(
-  (Array.isArray(props.media.hiddenSections) ? props.media.hiddenSections : [])
-    .filter((key) => DETAIL_SECTIONS.includes(key))
+  normalizeHiddenSections(props.media.hiddenSections, DETAIL_SECTIONS.media)
 ));
 const visibleSections = computed(() => orderedSections.value.filter((key) => !hiddenSections.value.has(key)));
 // 详情页广告只渲染一次:优先放在相关推荐前;相关推荐被隐藏时放在最后一个可见模块

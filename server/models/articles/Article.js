@@ -1,8 +1,8 @@
 import mongoose from 'mongoose';
+import { DETAIL_SECTIONS, MODEL_DEFAULT_SECTION_ORDER } from '../../utils/sectionOrder.js';
 
 // 文章:标题、封面、作者/来源、发布日期、摘要、Markdown 正文、参考链接与标签
 // 分类名存文本(与 APP / 影视一致),分类目录在 ArticleCategory / ArticleSubcategory 中单独维护
-const ARTICLE_SECTIONS = ['hero', 'toc', 'details', 'player', 'links', 'stats', 'actions', 'related', 'comments'];
 
 const articleSchema = new mongoose.Schema(
   {
@@ -31,7 +31,7 @@ const articleSchema = new mongoose.Schema(
     ],
     tags: [{ type: String }],
     // 详情页模块显示顺序,由后台预览卡片拖拽生成
-    sectionOrder: { type: [String], default: () => [...ARTICLE_SECTIONS] },
+    sectionOrder: { type: [String], default: () => [...MODEL_DEFAULT_SECTION_ORDER.article] },
     hiddenSections: { type: [String], default: () => [] },
     useGlobalSections: { type: Boolean, default: true },
     order: { type: Number, default: 0 },
@@ -43,5 +43,5 @@ const articleSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-export const ARTICLE_DETAIL_SECTIONS = ARTICLE_SECTIONS;
+export const ARTICLE_DETAIL_SECTIONS = DETAIL_SECTIONS.article;
 export default mongoose.model('Article', articleSchema);

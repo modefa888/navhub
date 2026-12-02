@@ -1,0 +1,78 @@
+import ArticleCard from '../articles/ArticleCard.vue';
+import BookCard from '../books/BookCard.vue';
+
+// 文章(article)与图书(book)是同构孪生模块:区块、详情页、后台三处实现原本各复制一份。
+// 这里集中存放两模块的差异点,三个通用组件(ContentSection/ContentDetailPage/ContentAdmin)按 kind 读取。
+// 图书的额外字段(covers/translator/publisher/isbn)与封面轮播由 extraFields / carousel 开关控制。
+// netdisk 开关决定是否显示「网盘资源」模块（当前仅图书启用，文章保持原样）。
+
+export const CONTENT_KINDS = {
+  article: {
+    kind: 'article',
+    label: '文章',
+    emoji: '📰',
+    defaultEmoji: '📰',
+    cardProp: 'article',
+    Card: ArticleCard,
+    storeKey: 'articles',
+    catKey: 'articleCategories',
+    subKey: 'articleSubcats',
+    sectionType: 'articlecat',
+    sectionClass: 'article-section',
+    gridClass: 'article-grid',
+    detailClass: 'article-detail',
+    layoutKey: 'article-detail',
+    sectionLabels: { hero: '文章头部', toc: '文章目录' },
+    relatedTitles: ['同类型文章推荐', '同分类文章推荐', '更多文章'],
+    extraFields: false,
+    carousel: false,
+    netdisk: false,
+    api: {
+      list: 'articles',
+      create: 'createArticle',
+      update: 'updateArticle',
+      remove: 'deleteArticle',
+      reorder: 'reorderArticles',
+      view: 'articleView',
+      click: 'articleClick',
+      like: 'articleLike',
+      unlike: 'articleUnlike',
+      createCat: 'createArticleCategory',
+      createSub: 'createArticleSubcategory',
+    },
+  },
+  book: {
+    kind: 'book',
+    label: '图书',
+    emoji: '📚',
+    defaultEmoji: '📚',
+    cardProp: 'book',
+    Card: BookCard,
+    storeKey: 'books',
+    catKey: 'bookCategories',
+    subKey: 'bookSubcats',
+    sectionType: 'bookcat',
+    sectionClass: 'book-section',
+    gridClass: 'book-grid',
+    detailClass: 'book-detail',
+    layoutKey: 'book-detail',
+    sectionLabels: { hero: '图书头部', toc: '图书目录' },
+    relatedTitles: ['同类型图书推荐', '同分类图书推荐', '更多图书'],
+    extraFields: true,
+    carousel: true,
+    netdisk: true,
+    api: {
+      list: 'books',
+      create: 'createBook',
+      update: 'updateBook',
+      remove: 'deleteBook',
+      reorder: 'reorderBooks',
+      view: 'bookView',
+      click: 'bookClick',
+      like: 'bookLike',
+      unlike: 'bookUnlike',
+      createCat: 'createBookCategory',
+      createSub: 'createBookSubcategory',
+    },
+  },
+};

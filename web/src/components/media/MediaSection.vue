@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { store } from '../../store.js';
 import MediaCard from './MediaCard.vue';
-import AdMediaCard from '../ads/AdMediaCard.vue';
+import AdCard from '../ads/AdCard.vue';
 import { isAdVisible } from '../../composables/useAdClose.js';
 import { slotOf } from '../../utils/adSlot.js';
 import { cardAdOnPage } from '../../utils/cardAdScope.js';
@@ -79,7 +79,7 @@ const list = computed(() =>
     <div v-if="gridItems.length" class="media-grid">
       <template v-for="it in gridItems" :key="it.key">
         <MediaCard v-if="it.kind === 'media'" :media="it.data" />
-        <AdMediaCard v-else :ad="it.data" />
+        <AdCard v-else :ad="it.data" kind="media" />
       </template>
     </div>
     <div v-else class="empty">「{{ activeSub || '全部' }}」下还没有影视分享</div>

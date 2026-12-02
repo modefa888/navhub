@@ -116,7 +116,7 @@ const cardItems = computed(() => {
     >
       <template v-for="item in cardItems" :key="item.key">
         <SiteCard v-if="item.kind === 'site'" :site="item.data" @drop-on="(e, t) => onCardDrop(e, t)" />
-        <AdCard v-else :ad="item.data" />
+        <AdCard v-else :ad="item.data" kind="site" />
       </template>
     </div>
     <div v-else class="empty">{{ store.keyword ? '该分类下无匹配网站' : '还没有网站,快去添加吧' }}</div>

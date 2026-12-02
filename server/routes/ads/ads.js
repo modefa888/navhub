@@ -3,6 +3,8 @@ import Ad from '../../models/ads/Ad.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { auditHint } from '../../middleware/audit.js';
 import { cacheGet, cacheSet, cacheClear } from '../../utils/cache.js';
+import { CATEGORY_TYPES } from '../../utils/categoryTypes.js';
+import { GLOBAL_CACHE_PREFIX } from '../../utils/cacheKeys.js';
 
 const router = Router();
 
@@ -21,10 +23,10 @@ function inTimeWindow(ad, now) {
 
 // 公开广告列表(缓存基础数据 + 实时时间过滤):仅返回已上线且在投放时间段内的
 router.get('/', async (_req, res) => {
-  let ads = cacheGet('ads:public');
+  let ads = cacheGet(`${GLOBAL_CACHE_PREFIX.ads}public`);
   if (!ads) {
     ads = await Ad.find({ enabled: true }).sort({ order: 1, createdAt: 1 }).lean();
-    cacheSet('ads:public', ads);
+    cacheSet(`${GLOBAL_CACHE_PREFIX.ads}public`, ads);
   }
   const now = Date.now();
   res.json(ads.filter((ad) => inTimeWindow(ad, now)));
@@ -65,11 +67,11 @@ router.post('/', requireAuth, async (req, res) => {
     rating: Number(rating) || 0,
     width: Math.max(0, Math.min(2000, Number(width) || 0)),
     height: Math.max(0, Math.min(2000, Number(height) || 0)),
-    cardStyle: ['site', 'app', 'media', 'article', 'book'].includes(cardStyle) ? cardStyle : 'auto',
+    cardStyle: CATEGORY_TYPES.includes(cardStyle) ? cardStyle : 'auto',
     imageOnly: imageOnly === true,
     order: max + 1,
   });
-  cacheClear('ads:');
+  cacheClear(GLOBAL_CACHE_PREFIX.ads);
   res.status(201).json(ad);
 });
 
@@ -78,7 +80,7 @@ router.put('/reorder', requireAuth, async (req, res) => {
   const items = req.body?.items;
   if (!Array.isArray(items)) return res.status(400).json({ message: '参数错误' });
   await Promise.all(items.map((it) => Ad.findByIdAndUpdate(it._id, { order: it.order })));
-  cacheClear('ads:');
+  cacheClear(GLOBAL_CACHE_PREFIX.ads);
   res.json({ message: '排序已保存' });
 });
 
@@ -115,13 +117,13 @@ router.put('/:id', requireAuth, async (req, res) => {
       ...(rating !== undefined && { rating: Number(rating) || 0 }),
       ...(width !== undefined && { width: Math.max(0, Math.min(2000, Number(width) || 0)) }),
       ...(height !== undefined && { height: Math.max(0, Math.min(2000, Number(height) || 0)) }),
-      ...(cardStyle !== undefined && { cardStyle: ['site', 'app', 'media', 'article', 'book'].includes(cardStyle) ? cardStyle : 'auto' }),
+      ...(cardStyle !== undefined && { cardStyle: CATEGORY_TYPES.includes(cardStyle) ? cardStyle : 'auto' }),
       ...(imageOnly !== undefined && { imageOnly }),
     },
     { new: true, runValidators: true }
   );
   if (!ad) return res.status(404).json({ message: '广告不存在' });
-  cacheClear('ads:');
+  cacheClear(GLOBAL_CACHE_PREFIX.ads);
   res.json(ad);
 });
 
@@ -129,7 +131,7 @@ router.put('/:id', requireAuth, async (req, res) => {
 router.delete('/:id', requireAuth, async (req, res) => {
   const ad = await Ad.findByIdAndDelete(req.params.id);
   if (!ad) return res.status(404).json({ message: '广告不存在' });
-  cacheClear('ads:');
+  cacheClear(GLOBAL_CACHE_PREFIX.ads);
   auditHint(res, { label: ad.name, detail: ad.title || ad.position });
   res.json({ message: '已删除' });
 });

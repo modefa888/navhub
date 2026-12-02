@@ -5,6 +5,7 @@ import { api } from '../api.js';
 import { isLiked, toggleLikeLocal } from '../store.js';
 import { tagColor } from '../utils/tagcolor.js';
 import { categoryPath } from '../utils/categoryRoute.js';
+import { DETAIL_SECTIONS, normalizeSections, normalizeHiddenSections } from '../utils/sectionOrder.js';
 import { marked } from 'marked';
 import SiteCard from '../components/sites/SiteCard.vue';
 import AdZone from '../components/ads/AdZone.vue';
@@ -50,20 +51,10 @@ const category = computed(() =>
 const detailsHtml = computed(() => (props.site.details ? marked.parse(props.site.details) : ''));
 
 // 详情页模块顺序:后台拖拽保存的 sectionOrder,兼容旧数据并自动补齐新模块
-const DETAIL_SECTIONS = ['hero', 'details', 'shot', 'stats', 'actions', 'related', 'comments'];
-const orderedSections = computed(() => {
-  const valid = new Set(DETAIL_SECTIONS);
-  const out = [];
-  (Array.isArray(props.site.sectionOrder) ? props.site.sectionOrder : []).forEach((key) => {
-    if (valid.has(key) && !out.includes(key)) out.push(key);
-  });
-  DETAIL_SECTIONS.forEach((key) => { if (!out.includes(key)) out.push(key); });
-  return out;
-});
+const orderedSections = computed(() => normalizeSections(props.site.sectionOrder, DETAIL_SECTIONS.site));
 // 后台设置的隐藏模块:统一/独立模式由接口返回生效的 hiddenSections
 const hiddenSections = computed(() => new Set(
-  (Array.isArray(props.site.hiddenSections) ? props.site.hiddenSections : [])
-    .filter((key) => DETAIL_SECTIONS.includes(key))
+  normalizeHiddenSections(props.site.hiddenSections, DETAIL_SECTIONS.site)
 ));
 const visibleSections = computed(() => orderedSections.value.filter((key) => !hiddenSections.value.has(key)));
 // 详情页广告只渲染一次:优先放在相关推荐前;相关推荐被隐藏时放在最后一个可见模块
