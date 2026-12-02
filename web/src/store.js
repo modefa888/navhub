@@ -70,6 +70,11 @@ export const store = reactive({
   get isAdmin() {
     return Boolean(this.token);
   },
+  // 前台展示用:已上线的网站(enabled !== false)。后台列表仍读 store.sites 全量,
+  // 这样停用站仍可在管理面板看到并重新上线。
+  get visibleSites() {
+    return this.sites.filter((s) => s.enabled !== false);
+  },
 });
 
 export function applyTheme() {
@@ -173,7 +178,7 @@ export async function logout() {
 }
 
 export function sitesOf(categoryId) {
-  return store.sites.filter((s) => (s.category?._id || s.category) === categoryId);
+  return store.visibleSites.filter((s) => (s.category?._id || s.category) === categoryId);
 }
 
 // History 路由跳转(pushState 后派发 popstate,让 App 的路由状态同步)

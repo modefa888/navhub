@@ -18,6 +18,7 @@ import MediaDetailPage from './pages/MediaDetailPage.vue';
 import ArticleDetailPage from './pages/ArticleDetailPage.vue';
 import BookDetailPage from './pages/BookDetailPage.vue';
 import CategoryDetailPage from './pages/CategoryDetailPage.vue';
+import CustomPageView from './pages/CustomPageView.vue';
 import { parseCategoryRoute } from './utils/categoryRoute.js';
 
 applyTheme();
@@ -155,7 +156,7 @@ function manualRetry() {
 const detailSite = computed(() => {
   const m = route.value.match(/^\/site\/([a-f0-9]{24})$/i);
   if (!m) return null;
-  return store.sites.find((s) => s._id === m[1]) || null;
+  return store.visibleSites.find((s) => s._id === m[1]) || null;
 });
 const detailApp = computed(() => {
   const m = route.value.match(/^\/app\/([a-f0-9]{24})$/i);
@@ -177,6 +178,12 @@ const detailBook = computed(() => {
   const m = route.value.match(/^\/book\/([a-f0-9]{24})$/i);
   if (!m) return null;
   return store.books.find((x) => x._id === m[1]) || null;
+});
+// 自定义页面：/p/<slug>，由页面组件自己按 slug 拉取数据
+const customPageSlug = computed(() => {
+  const m = pathOnly.value.match(/^\/p\/([^/]+)$/);
+  if (!m) return '';
+  try { return decodeURIComponent(m[1]); } catch { return ''; }
 });
 const categoryRoute = computed(() => parseCategoryRoute(route.value));
 const categoryLoading = computed(() => {
@@ -221,6 +228,7 @@ const categoryLoading = computed(() => {
     <ArticleDetailPage v-else-if="detailArticle" :article="detailArticle" />
     <BookDetailPage v-else-if="detailBook" :book="detailBook" />
     <CategoryDetailPage v-else-if="categoryRoute" :type="categoryRoute.type" :name="categoryRoute.name" :sub="categoryRoute.sub" />
+    <CustomPageView v-else-if="customPageSlug" :slug="customPageSlug" />
     <SettingsPage v-else-if="pathOnly === '/settings'" :route-path="route" />
     <HomeSkeleton v-else-if="store.loading" class="flex-fill" />
     <ErrorState v-else-if="store.error" class="flex-fill" :countdown="retryCountdown" @retry="manualRetry" />

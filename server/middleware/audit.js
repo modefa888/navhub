@@ -27,6 +27,7 @@ const RESOURCES = {
   categories: { key: 'category', label: '分类', icon: '📂' },
   subcategories: { key: 'subcategory', label: '二级分类', icon: '🏷️' },
   ads: { key: 'ad', label: '广告', icon: '📢' },
+  'ad-settings': { key: 'ad-settings', label: '广告设置', icon: '🎛️' },
   apps: { key: 'app', label: 'APP', icon: '📱' },
   'app-categories': { key: 'app-category', label: 'APP 分类', icon: '🗂️' },
   'app-subcategories': { key: 'app-subcategory', label: 'APP 二级分类', icon: '🏷️' },
@@ -34,9 +35,12 @@ const RESOURCES = {
   'media-categories': { key: 'media-category', label: '影视分类', icon: '🎞️' },
   'media-subcategories': { key: 'media-subcategory', label: '影视二级分类', icon: '🏷️' },
   articles: { key: 'article', label: '文章', icon: '📰' },
+  'article-categories': { key: 'article-category', label: '文章分类', icon: '🗃️' },
+  'article-subcategories': { key: 'article-subcategory', label: '文章二级分类', icon: '🏷️' },
   books: { key: 'book', label: '图书', icon: '📚' },
   'book-categories': { key: 'book-category', label: '图书分类', icon: '📚' },
   'book-subcategories': { key: 'book-subcategory', label: '图书二级分类', icon: '🏷️' },
+  'custom-pages': { key: 'custom-pages', label: '自定义页面', icon: '📄' },
   comments: { key: 'comment', label: '评论', icon: '💬' },
   import: { key: 'import', label: '数据导入', icon: '📥' },
   layout: { key: 'layout', label: '首页布局', icon: '🧩' },
@@ -121,11 +125,13 @@ export async function auditLog(req, res, next) {
     // 详细内容:路由显式给出的说明优先,其次按快照对比 / 新增内容自动生成
     let changes = [];
     let autoDetail = '';
+    let revertFields = {};
     try {
       if ((action === 'update' || action === 'review') && beforeDoc && payload && typeof payload === 'object') {
         const diff = await describeUpdate(before?.target, beforeDoc, payload);
         changes = diff.changes;
         autoDetail = diff.detail;
+        revertFields = diff.revertFields || {};
       } else if (action === 'create') {
         autoDetail = await describeCreate(target.key, payload?._id ? payload : { ...req.body, ...payload });
       } else if (action === 'delete') {
@@ -143,11 +149,13 @@ export async function auditLog(req, res, next) {
     );
     if (!detail && action === 'update') detail = '提交保存(未检测到字段变化)';
 
-    // 回撤用:新增取响应里的 _id;导入由路由通过 auditHint 显式给出(避免把 JSON 导入的
-    // APP / 广告 id 误当成网站 id)
+    // 回撤用:新增取响应里的 _id,修改取快照里的 _id;
+    // 导入由路由通过 auditHint 显式给出(避免把 JSON 导入的 APP / 广告 id 误当成网站 id)
     let entityIds = hint.entityIds;
     if (!entityIds) {
-      entityIds = action === 'create' && payload?._id ? [String(payload._id)] : [];
+      if (action === 'create' && payload?._id) entityIds = [String(payload._id)];
+      else if ((action === 'update' || action === 'review') && beforeDoc?._id) entityIds = [String(beforeDoc._id)];
+      else entityIds = [];
     }
     const catIds = hint.catIds || [];
 
@@ -158,6 +166,7 @@ export async function auditLog(req, res, next) {
       label,
       detail,
       changes,
+      revertFields,
       method,
       path: pathname,
       status: res.statusCode,

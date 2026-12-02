@@ -47,7 +47,7 @@ function onGridDrop(e) {
 const kwList = computed(() => {
   const kw = store.keyword.trim().toLowerCase();
   const catId = props.category._id;
-  return store.sites.filter((s) => {
+  return store.visibleSites.filter((s) => {
     if ((s.category?._id || s.category) !== catId) return false;
     if (!kw) return true;
     return (

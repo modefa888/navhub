@@ -73,7 +73,7 @@ const heat = computed(() => viewCount.value + clickCount.value * 2 + likeCount.v
 
 // 全站热度排名(并列热度取先收录者,排名相同)
 const rank = computed(() => {
-  const sorted = [...store.sites]
+  const sorted = [...store.visibleSites]
     .map((s) => ({ id: s._id, h: (s.views || 0) + (s.clicks || 0) * 2 + (s.likes || 0) * 5 }))
     .filter((x) => x.h > 0)
     .sort((a, b) => b.h - a.h);
@@ -232,7 +232,7 @@ function formatRelative(d) {
 
 // 同分类推荐(排除自身)
 const related = computed(() =>
-  store.sites.filter(
+  store.visibleSites.filter(
     (s) =>
       s._id !== props.site._id &&
       (s.category?._id || s.category) === (props.site.category?._id || props.site.category)

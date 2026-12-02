@@ -6,11 +6,13 @@ import App from '../../models/apps/App.js';
 import Media from '../../models/media/Media.js';
 import Article from '../../models/articles/Article.js';
 import Book from '../../models/books/Book.js';
+import CustomPage from '../../models/customPages/CustomPage.js';
 import Ad from '../../models/ads/Ad.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { auditHint } from '../../middleware/audit.js';
 import { cacheClear } from '../../utils/cache.js';
 import { CACHE_PREFIX, CATEGORY_CACHE_PREFIX, GLOBAL_CACHE_PREFIX } from '../../utils/cacheKeys.js';
+import { cleanCustomPageBlocks } from '../../utils/customPageBlocks.js';
 
 const router = Router();
 
@@ -115,10 +117,10 @@ router.post('/bookmarks', requireAuth, async (req, res) => {
   });
 });
 
-/* ===== 数据备份(JSON):网站 / APP / 影视 / 广告 的导出与导入 ===== */
+/* ===== 数据备份(JSON):网站 / APP / 影视 / 文章 / 图书 / 自定义页面 / 广告 的导出与导入 ===== */
 
-const EXPORT_MODELS = { sites: Site, apps: App, media: Media, articles: Article, books: Book, ads: Ad };
-const KIND_LABEL = { sites: '网站数据', apps: 'APP 数据', media: '影视分享数据', articles: '文章数据', books: '图书数据', ads: '广告数据' };
+const EXPORT_MODELS = { sites: Site, apps: App, media: Media, articles: Article, books: Book, customPages: CustomPage, ads: Ad };
+const KIND_LABEL = { sites: '网站数据', apps: 'APP 数据', media: '影视分享数据', articles: '文章数据', books: '图书数据', customPages: '自定义页面数据', ads: '广告数据' };
 // 只保留这些字段,避免导入脏数据
 const ALLOWED_FIELDS = {
   sites: ['name', 'url', 'description', 'details', 'icon', 'tags', 'screenshot', 'needVerify', 'subcategory', 'sectionOrder', 'hiddenSections', 'useGlobalSections', 'category', 'order', 'views', 'clicks', 'likes'],
@@ -126,6 +128,7 @@ const ALLOWED_FIELDS = {
   media: ['name', 'category', 'subcategory', 'poster', 'backdrop', 'description', 'details', 'year', 'region', 'type', 'director', 'cast', 'rating', 'duration', 'status', 'links', 'playLinks', 'netdiskLinks', 'tags', 'screenshots', 'usePlayer', 'sectionOrder', 'hiddenSections', 'useGlobalSections', 'order', 'enabled', 'views', 'clicks', 'likes'],
   articles: ['name', 'category', 'subcategory', 'cover', 'author', 'source', 'publishDate', 'description', 'details', 'playLinks', 'usePlayer', 'links', 'tags', 'sectionOrder', 'hiddenSections', 'useGlobalSections', 'order', 'enabled', 'views', 'clicks', 'likes'],
   books: ['name', 'category', 'subcategory', 'cover', 'covers', 'author', 'translator', 'publisher', 'source', 'publishDate', 'isbn', 'description', 'details', 'playLinks', 'usePlayer', 'netdiskLinks', 'links', 'tags', 'sectionOrder', 'hiddenSections', 'useGlobalSections', 'order', 'enabled', 'views', 'clicks', 'likes'],
+  customPages: ['title', 'slug', 'description', 'blocks', 'enabled', 'order', 'views'],
   ads: ['name', 'type', 'position', 'afterCategory', 'appCategory', 'scope', 'title', 'icon', 'description', 'imageUrl', 'linkUrl', 'html', 'enabled', 'startAt', 'endAt', 'closable', 'heat', 'rating', 'width', 'height', 'cardStyle', 'imageOnly', 'order', 'clicks'],
 };
 
@@ -296,6 +299,29 @@ router.post('/json', requireAuth, async (req, res) => {
       inserted = e.result?.insertedCount ?? inserted;
     }
     cacheClear(CACHE_PREFIX.book);
+  } else if (kind === 'customPages') {
+    if (replace) await CustomPage.deleteMany({});
+    const existing = replace
+      ? new Set()
+      : new Set((await CustomPage.find().select('slug')).map((p) => p.slug));
+    const ready = [];
+    for (const doc of docs) {
+      const slug = String(doc.slug || '')
+        .trim().toLowerCase().replace(/[^a-z0-9-_]/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '');
+      if (!doc.title || !slug || existing.has(slug)) { skipped++; continue; }
+      existing.add(slug);
+      ready.push({ ...doc, slug, blocks: cleanCustomPageBlocks(doc.blocks) });
+    }
+    try {
+      if (ready.length) {
+        const created = await CustomPage.insertMany(ready, { ordered: false });
+        createdIds.push(...created.map((d) => String(d._id)));
+      }
+      inserted = ready.length;
+    } catch (e) {
+      inserted = e.result?.insertedCount ?? inserted;
+    }
+    cacheClear(GLOBAL_CACHE_PREFIX.customPages);
   } else {
     if (replace) await Ad.deleteMany({});
     const existing = replace

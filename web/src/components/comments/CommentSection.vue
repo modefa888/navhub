@@ -11,7 +11,7 @@ const props = defineProps({
 
 const comments = ref([]);
 const settings = ref({
-  enabled: true, interval: 0, keywords: [],
+  enabled: true, hideModule: false, interval: 0, keywords: [],
   requireEmail: false, maxLength: 200, moderation: false, blockLinks: true, ipLimit: 0,
 });
 const maxLen = computed(() => Math.min(Math.max(Number(settings.value.maxLength) || 200, 20), 2000));
@@ -360,7 +360,7 @@ function onDocClick(e) {
 </script>
 
 <template>
-  <section class="comments-card">
+  <section v-if="!settings.hideModule" class="comments-card">
     <header class="comments-head">
       <div class="comments-title">
         <span class="emoji-badge">💬</span>

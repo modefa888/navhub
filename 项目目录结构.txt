@@ -31,6 +31,8 @@ navhub/
 │   │   │   ├── articles.js              # /api/articles 文章 CRUD、view/click/like、上下架、全站排序生效
 │   │   │   ├── articleCategories.js     # /api/article-categories 文章一级分类 CRUD 与排序
 │   │   │   └── articleSubcategories.js  # /api/article-subcategories 文章二级分类 CRUD
+│   │   ├── customPages/                 # 自定义页面
+│   │   │   └── customPages.js           # /api/custom-pages CRUD、按 slug 访问、区块清洗
 │   │   ├── comments/                    # 公共评论区与配置
 │   │   │   ├── comments.js              # /api/comments site/app/media/article 评论、回复、审核
 │   │   │   ├── captcha.js               # /api/captcha 评论验证码
@@ -63,6 +65,10 @@ navhub/
 │   │   ├── comments/
 │   │   │   ├── Comment.js               # 公共评论模型（site/app/media/article）
 │   │   │   └── CommentSettings.js       # 评论全局配置模型
+│   │   ├── books/
+│   │   │   └── Book.js                  # 图书数据模型（含 netdiskLinks 网盘）
+│   │   ├── customPages/
+│   │   │   └── CustomPage.js            # 自定义页面模型（slug + blocks 区块数组）
 │   │   └── system/
 │   │       ├── User.js                  # 管理员用户模型
 │   │       ├── Layout.js                # 首页布局配置模型
@@ -80,7 +86,8 @@ navhub/
 │   │   ├── vodParser.js                 # 视频 CMS 详情接口 URL 校验与字段规范化
 │   │   ├── categoryTypes.js             # 五类内容模块枚举（后端单点）
 │   │   ├── cacheKeys.js                 # 五模块缓存前缀集中定义（内容/分类/布局/全局）
-│   │   └── sectionOrder.js              # 详情页模块排序/隐藏过滤（五模块共用）
+│   │   ├── sectionOrder.js              # 详情页模块排序/隐藏过滤（五模块共用）
+│   │   └── customPageBlocks.js          # 自定义页面区块白名单与清洗（按 type 收敛数据）
 │   └── uploads/                         # 运行时上传图片目录（非源码）
 │
 ├── web/                                 # 前端
@@ -101,6 +108,7 @@ navhub/
 │       │   ├── MediaDetailPage.vue      # 影视分享详情页
 │       │   ├── ArticleDetailPage.vue    # 文章详情页（动态模块排序/隐藏、Markdown 正文、目录、评论）
 │       │   ├── CategoryDetailPage.vue   # 分类详情页（网站/APP/影视/文章共用，支持二级筛选与搜索）
+│       │   ├── CustomPageView.vue       # 自定义页面 /p/<slug>：按 slug 拉取并渲染区块
 │       │   └── SettingsPage.vue         # 设置页（管理入口）
 │       ├── components/
 │       │   ├── layout/                  # 布局类组件
@@ -114,7 +122,12 @@ navhub/
 │       │   │   ├── TagInput.vue         # 标签输入
 │       │   │   ├── DetailSkeleton.vue   # 详情页骨架屏
 │       │   │   ├── HomeSkeleton.vue     # 首页骨架屏
-│       │   │   └── ErrorState.vue       # 错误 / 空状态
+│       │   │   ├── ErrorState.vue       # 错误 / 空状态
+│       │   │   └── NetdiskLinks.vue     # 网盘卡片公共展示（图文详情 / 自定义页面共用）
+│       │   ├── customPages/             # 自定义页面区块配置与渲染器
+│       │   │   ├── blockConfig.js       # 组件库、默认数据、摘要
+│       │   │   ├── Carousel.vue         # 轮播模块：居中卡片 + 自定义说明 + 横屏/竖屏
+│       │   │   └── CustomPageRenderer.vue # 按区块顺序拼装 hero/markdown/links/netdisk/player/images/carousel/ad/comment
 │       │   ├── ads/                     # 广告组件
 │       │   │   ├── AdZone.vue           # 广告位容器
 │       │   │   ├── AdCard.vue           # 模拟卡片广告(kind 切换 site/app/media/article/book 外观)
@@ -142,7 +155,8 @@ navhub/
 │       │   └── admin/                   # 管理后台组件
 │       │       ├── AdminPanel.vue       # 管理面板主组件（含文章分类管理）
 │       │       ├── MediaAdmin.vue       # 影视条目管理：增删改、上下架、搜索筛选
-│       │       └── ArticleAdmin.vue     # 文章条目管理：增删改、搜索筛选、全站排序、Markdown 编辑器
+│       │       ├── ArticleAdmin.vue     # 文章条目管理：增删改、搜索筛选、全站排序、Markdown 编辑器
+│       │       └── CustomPageAdmin.vue  # 自定义页面：拖拽组件排序、按块填数据、预览、保存
 │       ├── composables/
 │       │   ├── useAdClose.js            # 广告关闭状态逻辑
 │       │   └── useCategoryJump.js       # 分类跳转与滚动高亮协同逻辑
@@ -152,7 +166,7 @@ navhub/
 │           ├── tagcolor.js              # 标签颜色计算
 │           ├── chinaMap.js              # 中国地图相关辅助数据/逻辑
 │           ├── sectionOrder.js          # 详情页模块排序/隐藏过滤（五模块共用）
-│           └── netdisk.js               # 网盘服务商识别/复制文本（图文详情页使用）
+│           └── netdisk.js               # 网盘服务商识别/复制文本（图文详情页 / 自定义页面共用）
 │
 ├── scripts/                             # 后端数据处理与演示数据脚本
 │   ├── seed.js                          # 初始化网站分类与示例网站
@@ -160,7 +174,9 @@ navhub/
 │   ├── seed-apps.js                     # 初始化 APP 示例数据
 │   ├── seed-game-apps.js                # 初始化游戏类 APP 数据
 │   ├── seed-subcats.js                  # 初始化网站二级分类
+│   ├── seed-books.js                    # 初始化图书分类与图书示例数据
 │   ├── seed-media.js                    # 初始化影视分类与影视示例数据
+│   ├── seed-custom-pages.js             # 自定义页面演示数据（--slug 可给已有页面按原模块填充）
 │   └── migrate-app-cats.js              # APP 分类数据迁移辅助
 ├── seed-real.mjs                        # 真实示例数据导入脚本
 ├── package.json                         # 根项目依赖与启动脚本（前后端统一入口）

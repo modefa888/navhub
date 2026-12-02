@@ -43,4 +43,5 @@ export const GLOBAL_CACHE_PREFIX = Object.freeze({
   ads: 'ads:',
   layout: 'layout:',
   sitePing: 'site:ping:',
+  customPages: 'custompages:',
 });

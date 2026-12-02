@@ -249,6 +249,26 @@ const filtered = computed(() => {
     return true;
   });
 });
+// 按一级分类分组显示(布局对齐网站/APP/影视列表),目录顺序优先,补上数据里用到但目录没有的分类
+const grouped = computed(() => {
+  const items = filtered.value;
+  const cats = store[cfg.catKey];
+  const names = [];
+  const add = (name) => { if (!names.includes(name)) names.push(name); };
+  cats.forEach((c) => { if (!filterCat.value || c.name === filterCat.value) add(c.name); });
+  items.forEach((a) => add(a.category || ''));
+  return names
+    .map((name) => {
+      const cat = cats.find((c) => c.name === name);
+      return {
+        key: name || '__none__',
+        name: name || '未分类',
+        emoji: cat?.emoji || cfg.emoji,
+        items: items.filter((a) => (a.category || '') === name),
+      };
+    })
+    .filter((g) => g.items.length || (filterCat.value && !filterSub.value));
+});
 
 async function load() {
   try {
@@ -489,6 +509,9 @@ async function onRowPointerUp() {
   if (ctx?.moved) await saveOrder();
 }
 function moveRow(id, overId) {
+  const dragged = list.value.find((x) => x._id === id);
+  const target = list.value.find((x) => x._id === overId);
+  if (!dragged || !target || (dragged.category || '') !== (target.category || '')) return; // 跨分类排序不支持
   const arr = [...list.value];
   const from = arr.findIndex((x) => x._id === id);
   const to = arr.findIndex((x) => x._id === overId);
@@ -647,7 +670,7 @@ defineExpose({ load });
       <div class="pane-head bar-head">
         <input v-model="keyword" class="input content-search" type="search"
           :aria-label="`搜索${label}`" placeholder="搜索标题 / 分类 / 作者 / 标签 / 简介" />
-        <span class="hint bar-hint" title="拖拽 ⋮⋮ 调整首页展示顺序">拖拽 ⋮⋮ 排序;分类在「分类 → {{ label }}分类」里维护</span>
+        <span class="hint bar-hint" title="按一级分类分组显示;同一分类内可拖拽 ⋮⋮ 调整顺序,详情页同步更新">按分类分组显示;同一分类内可拖拽 ⋮⋮ 排序</span>
         <button class="btn" @click="openGlobalModal">🧩 全站详情页排序</button>
         <button class="btn bar-add" @click="load">↻ 刷新</button>
         <button class="btn primary" @click="openAdd">＋ 添加{{ label }}</button>
@@ -661,38 +684,45 @@ defineExpose({ load });
       </div>
     </div>
     <div class="pane-body">
-      <div class="list">
-        <div v-for="a in filtered" :key="a._id" class="item content-row"
-          :data-drag-kind="cfg.kind" :data-drag-id="a._id"
-          :class="{ dragging: draggingId === a._id }"
-          @pointerdown="onRowPointerDown($event, a)"
-        >
-          <span class="drag-handle" title="拖拽排序">⋮⋮</span>
-          <span class="mini-thumb">
-            <img v-if="a.cover" :src="a.cover" alt="" loading="lazy" referrerpolicy="no-referrer" />
-            <span v-else class="fb">{{ cfg.emoji }}</span>
-          </span>
-          <div class="meta">
-            <b>{{ a.name }}</b>
-            <span class="url">
-              <em class="app-cat">{{ a.subcategory || a.category || '未分类' }}</em>
-              <template v-if="a.author"> · {{ a.author }}</template>
-              <template v-if="a.publishDate"> · {{ a.publishDate }}</template>
-              · 链接 {{ (a.links || []).length }} · {{ (a.tags || []).length }} 标签
+      <template v-for="group in grouped" :key="group.key">
+        <div class="group-title">
+          <span>{{ group.emoji }} {{ group.name }}</span>
+          <span class="gc">{{ group.items.length }}</span>
+        </div>
+        <div class="list">
+          <div v-for="a in group.items" :key="a._id" class="item content-row"
+            :data-drag-kind="cfg.kind" :data-drag-id="a._id"
+            :class="{ dragging: draggingId === a._id }"
+            @pointerdown="onRowPointerDown($event, a)"
+          >
+            <span class="drag-handle" title="拖拽排序(同分类内)">⋮⋮</span>
+            <span class="mini-thumb">
+              <img v-if="a.cover" :src="a.cover" alt="" loading="lazy" referrerpolicy="no-referrer" />
+              <span v-else class="fb">{{ cfg.emoji }}</span>
             </span>
+            <div class="meta">
+              <b>{{ a.name }}</b>
+              <span v-if="a.subcategory" class="sub-badge">{{ a.subcategory }}</span>
+              <span class="url">
+                <template v-if="a.author"> · {{ a.author }}</template>
+                <template v-if="a.publishDate"> · {{ a.publishDate }}</template>
+                链接 {{ (a.links || []).length }} · {{ (a.tags || []).length }} 标签
+              </span>
+            </div>
+            <button class="btn small" :class="{ 'toggle-on': a.enabled, 'toggle-off': !a.enabled }" @click="toggleEnabled(a)">
+              {{ a.enabled ? '已上线' : '已停用' }}
+            </button>
+            <div class="ops">
+              <button class="btn small" @click="openEdit(a)">编辑</button>
+              <button class="btn small danger" @click="remove(a)">删除</button>
+            </div>
           </div>
-          <button class="btn small" :class="{ 'toggle-on': a.enabled, 'toggle-off': !a.enabled }" @click="toggleEnabled(a)">
-            {{ a.enabled ? '已上线' : '已停用' }}
-          </button>
-          <div class="ops">
-            <button class="btn small" @click="openEdit(a)">编辑</button>
-            <button class="btn small danger" @click="remove(a)">删除</button>
-          </div>
+          <div v-if="!group.items.length" class="empty">该分类下暂无{{ label }}</div>
         </div>
-        <div v-if="err" class="empty">无法加载{{ label }}数据:{{ err }}<br /><span class="hint">如果是刚更新代码,请重启 Node 服务后再试</span></div>
-        <div v-else-if="!filtered.length" class="empty">
-          {{ hasFilters ? `没有匹配的${label},试试调整关键词或筛选条件` : `还没有${label},点击右上角按钮添加` }}
-        </div>
+      </template>
+      <div v-if="err" class="empty">无法加载{{ label }}数据:{{ err }}<br /><span class="hint">如果是刚更新代码,请重启 Node 服务后再试</span></div>
+      <div v-else-if="!grouped.length" class="empty">
+        {{ hasFilters ? `没有匹配的${label},试试调整关键词或筛选条件` : `还没有${label},点击右上角按钮添加` }}
       </div>
     </div>
 
@@ -983,6 +1013,16 @@ defineExpose({ load });
 .filter-row :deep(.cat-select) { flex-basis: 190px; width: 190px; }
 .filter-count { flex: none; margin-left: auto; font-size: 12px; }
 .pane-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-right: 4px; }
+/* 分类分组标题(与网站/APP/影视列表一致) */
+.group-title {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 14px; font-weight: 700; color: var(--text);
+  margin: 16px 0 8px; padding-bottom: 6px;
+  border-bottom: 1px dashed var(--border);
+}
+.group-title:first-of-type { margin-top: 4px; }
+.gc { font-size: 11.5px; font-weight: 500; color: var(--text-soft); background: var(--bg-soft); border-radius: 8px; padding: 1px 8px; }
+.sub-badge { flex: none; font-size: 10.5px; color: var(--text-soft); background: var(--bg-soft); border: 1px solid var(--border); border-radius: 5px; padding: 1px 6px; }
 .list { display: flex; flex-direction: column; gap: 6px; }
 .item { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 12px; }
 .item:hover { border-color: var(--accent-soft); }

@@ -24,6 +24,9 @@ const opLogSchema = new mongoose.Schema(
       ],
       default: [],
     },
+    // 修改类操作的旧值快照:{ 字段名: 修改前的值 },仅含实际变化的业务字段。
+    // 有这份数据才有资格回撤(更新类记录);新增/导入走 entityIds 删除实体。
+    revertFields: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },
     method: { type: String, default: '' },
     path: { type: String, default: '' },
     status: { type: Number, default: 0 },

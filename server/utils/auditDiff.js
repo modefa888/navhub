@@ -8,7 +8,18 @@ import AppCategory from '../models/apps/AppCategory.js';
 import AppSubcategory from '../models/apps/AppSubcategory.js';
 import Comment from '../models/comments/Comment.js';
 import CommentSettings from '../models/comments/CommentSettings.js';
+import AdSettings from '../models/ads/AdSettings.js';
 import Layout from '../models/system/Layout.js';
+import Media from '../models/media/Media.js';
+import MediaCategory from '../models/media/MediaCategory.js';
+import MediaSubcategory from '../models/media/MediaSubcategory.js';
+import Article from '../models/articles/Article.js';
+import ArticleCategory from '../models/articles/ArticleCategory.js';
+import ArticleSubcategory from '../models/articles/ArticleSubcategory.js';
+import Book from '../models/books/Book.js';
+import BookCategory from '../models/books/BookCategory.js';
+import BookSubcategory from '../models/books/BookSubcategory.js';
+import CustomPage from '../models/customPages/CustomPage.js';
 
 // 操作日志的「详细内容」:修改前后取快照做字段级对比,生成
 // 「评论开关:开启 → 关闭 · 屏蔽词:2 个 → 3 个」这种可读说明。
@@ -24,6 +35,7 @@ export const FIELD_LABELS = {
     tags: '标签',
     screenshot: '截图',
     needVerify: '访问验证',
+    enabled: '上线状态',
     category: '所属分类',
     subcategory: '二级分类',
     order: '排序',
@@ -70,6 +82,7 @@ export const FIELD_LABELS = {
   comment: { author: '昵称', content: '内容', status: '状态', email: '邮箱' },
   'comment-settings': {
     enabled: '评论开关',
+    hideModule: '显示评论模块',
     interval: '发布间隔',
     keywords: '屏蔽词',
     requireEmail: '必填邮箱',
@@ -80,6 +93,26 @@ export const FIELD_LABELS = {
   },
   layout: { sections: '区块顺序' },
 };
+
+// 未在 FIELD_LABELS 单独登记的模块(影视 / 文章 / 图书 / 自定义页面 / 各类别)
+// 用这份通用字段表做 diff,让修改日志有明细,也能保存回撤所需的旧值。
+const GENERIC_FIELD_LABELS = {
+  name: '名称', title: '标题', slug: '路径', description: '简介', details: '详情',
+  content: '内容', markdown: '正文', blocks: '页面内容', url: '网址', link: '链接',
+  linkUrl: '跳转链接', icon: '图标', emoji: '图标', image: '图片', imageUrl: '图片',
+  cover: '封面', poster: '海报', screenshot: '截图', screenshots: '运行截图',
+  tags: '标签', category: '所属分类', subcategory: '二级分类', order: '排序',
+  enabled: '启用', status: '状态', author: '作者', source: '来源', type: '类型',
+  platform: '平台', version: '版本', size: '大小', downloadUrl: '下载地址',
+  netdiskLinks: '网盘链接', orientation: '截图方向', year: '年份', area: '地区',
+  director: '导演', actors: '主演', rating: '评分', episode: '集数',
+  episodes: '剧集', hot: '热度', heat: '热度', recommand: '推荐',
+};
+// 这些字段不参与回撤:计数/时间戳由路由自己维护,写回旧值会破坏统计
+const REVERT_SKIP_FIELDS = new Set([
+  '_id', '__v', 'createdAt', 'updatedAt', 'views', 'clicks', 'likes', 'visited',
+  'lastVisitAt', 'password', 'token',
+]);
 
 // 需要在展示前把 id 换成名称的字段
 const REF_FIELDS = {
@@ -92,6 +125,7 @@ const REF_FIELDS = {
 // 布尔值按字段语义给出更直观的说法
 const BOOL_TEXT = {
   enabled: ['开启', '关闭'],
+  hideModule: ['隐藏', '显示'],
   needVerify: ['需要', '不需要'],
   closable: ['可关闭', '不可关闭'],
   imageOnly: ['纯图片', '图文'],
@@ -100,7 +134,9 @@ const BOOL_TEXT = {
   requireEmail: ['必填', '选填'],
 };
 
-const ID = '([0-9a-fA-F]{24})';const DOC_SOURCES = [
+const ID = '([0-9a-fA-F]{24})';
+// 按 id 定位的实体:扩展新模块时在这里加一行,快照 / 回撤复用同一份映射
+const DOC_SOURCES = [
   { re: new RegExp(`^/api/sites/${ID}$`), target: 'site', model: Site },
   { re: new RegExp(`^/api/categories/${ID}$`), target: 'category', model: Category },
   { re: new RegExp(`^/api/subcategories/${ID}$`), target: 'subcategory', model: Subcategory },
@@ -108,6 +144,16 @@ const ID = '([0-9a-fA-F]{24})';const DOC_SOURCES = [
   { re: new RegExp(`^/api/apps/${ID}$`), target: 'app', model: App },
   { re: new RegExp(`^/api/app-categories/${ID}$`), target: 'app-category', model: AppCategory },
   { re: new RegExp(`^/api/app-subcategories/${ID}$`), target: 'app-subcategory', model: AppSubcategory },
+  { re: new RegExp(`^/api/media/${ID}$`), target: 'media', model: Media },
+  { re: new RegExp(`^/api/media-categories/${ID}$`), target: 'media-category', model: MediaCategory },
+  { re: new RegExp(`^/api/media-subcategories/${ID}$`), target: 'media-subcategory', model: MediaSubcategory },
+  { re: new RegExp(`^/api/articles/${ID}$`), target: 'article', model: Article },
+  { re: new RegExp(`^/api/article-categories/${ID}$`), target: 'article-category', model: ArticleCategory },
+  { re: new RegExp(`^/api/article-subcategories/${ID}$`), target: 'article-subcategory', model: ArticleSubcategory },
+  { re: new RegExp(`^/api/books/${ID}$`), target: 'book', model: Book },
+  { re: new RegExp(`^/api/book-categories/${ID}$`), target: 'book-category', model: BookCategory },
+  { re: new RegExp(`^/api/book-subcategories/${ID}$`), target: 'book-subcategory', model: BookSubcategory },
+  { re: new RegExp(`^/api/custom-pages/${ID}$`), target: 'custom-pages', model: CustomPage },
   { re: new RegExp(`^/api/comments/${ID}(?:/status)?$`), target: 'comment', model: Comment },
 ];
 
@@ -125,7 +171,21 @@ const SINGLETON_SOURCES = [
     model: Layout,
     filter: (req) => ({ key: String(req.body?.key || 'home') }),
   },
+  {
+    re: /^\/api\/ad-settings\/?$/,
+    target: 'ad-settings',
+    model: AdSettings,
+    filter: () => ({ key: 'default' }),
+  },
 ];
+
+// 回撤时按 target 找模型;单例按固定 key 定位(与快照源保持一致)
+export const REVERT_SOURCES = Object.fromEntries([
+  ...DOC_SOURCES.map((s) => [s.target, { model: s.model }]),
+  ['comment-settings', { model: CommentSettings, filter: { key: 'default' } }],
+  ['ad-settings', { model: AdSettings, filter: { key: 'default' } }],
+  ['layout', { model: Layout, filter: { key: 'home' } }],
+]);
 
 // 取修改前的快照:必须在业务路由执行前调用,否则拿到的已经是新值
 export async function snapshotBefore(req) {
@@ -148,10 +208,14 @@ export async function snapshotBefore(req) {
 const isEmpty = (v) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
 
 function normalize(v) {
-  if (Array.isArray(v)) return v.map((x) => String(x)).join('\u0001');
+  if (isEmpty(v)) return '';
+  if (Array.isArray(v)) return v.map(normalize).join('\u0001');
   if (v instanceof Date) return v.toISOString();
   if (v && typeof v === 'object' && v._bsontype === 'ObjectId') return String(v);
-  if (isEmpty(v)) return '';
+  if (v && typeof v === 'object') {
+    // 对象数组(如自定义页面区块)不能只 String,否则内容不同但数量相同会被判成没变化
+    return JSON.stringify(Object.keys(v).sort().map((k) => [k, normalize(v[k])]));
+  }
   return String(v);
 }
 
@@ -176,8 +240,15 @@ const UNIT = { interval: ' 秒', maxLength: ' 字', ipLimit: ' 条/时' };
 function formatValue(v, field) {
   if (Array.isArray(v)) {
     if (!v.length) return '空';
+    // 对象数组(如自定义页面区块)直接 String 会变成一串 [object Object]
+    if (v.some((x) => x && typeof x === 'object')) return `${v.length} 项`;
     const text = v.map((x) => String(x)).join('、');
     return clip(text || `${v.length} 项`, 60);
+  }
+  if (v && typeof v === 'object') {
+    if (v._bsontype === 'ObjectId') return String(v);
+    if (v instanceof Date) return v.toISOString();
+    return `${Object.keys(v).length} 项配置`;
   }
   if (typeof v === 'boolean') {
     const pair = BOOL_TEXT[field];
@@ -228,18 +299,27 @@ async function sectionNames(list) {
   });
 }
 
-// 对比快照,返回 { changes, detail }
+// 对比快照,返回 { changes, detail, revertFields }
 // changes: [{ field, label, from, to }];detail 是给列表行用的单行说明
+// revertFields: 字段名 -> 修改前的原始值,供「修改」记录一键回撤写回
 export async function describeUpdate(targetKey, before, after) {
-  const labels = FIELD_LABELS[targetKey];
-  if (!labels || !before || !after) return { changes: [], detail: '' };
+  const labels = FIELD_LABELS[targetKey] || GENERIC_FIELD_LABELS;
+  if (!before || !after) return { changes: [], detail: '', revertFields: {} };
 
   const raw = [];
   for (const [field, label] of Object.entries(labels)) {
     if (same(before[field], after[field])) continue;
     raw.push({ field, label, a: before[field], b: after[field] });
   }
-  if (!raw.length) return { changes: [], detail: '' };
+  if (!raw.length) return { changes: [], detail: '', revertFields: {} };
+
+  // 原始旧值必须在 layout 的名称替换前保存,否则写回的是分类名而不是 id
+  const revertFields = {};
+  for (const r of raw) {
+    if (REVERT_SKIP_FIELDS.has(r.field) || !(r.field in before)) continue;
+    const v = before[r.field];
+    revertFields[r.field] = v === undefined ? null : v;
+  }
 
   if (targetKey === 'layout') {
     for (const item of raw) {
@@ -265,7 +345,7 @@ export async function describeUpdate(targetKey, before, after) {
 
   const parts = changes.map((c) => `${c.label}:${c.from} → ${c.to}`);
   if (raw.length > changes.length) parts.push(`另有 ${raw.length - changes.length} 项`);
-  return { changes, detail: clip(parts.join(' · '), 300) };
+  return { changes, detail: clip(parts.join(' · '), 300), revertFields };
 }
 
 // 新增时把填了内容的字段列出来(不显示「空 → x」)

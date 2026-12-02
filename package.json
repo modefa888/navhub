@@ -18,7 +18,9 @@
     "seed:subcats": "node scripts/seed-subcats.js",
     "seed:subcats:clear": "node scripts/seed-subcats.js --clear",
     "seed:books": "node scripts/seed-books.js",
-    "seed:books:clean": "node scripts/seed-books.js --clean"
+    "seed:books:clean": "node scripts/seed-books.js --clean",
+    "seed:pages": "node scripts/seed-custom-pages.js",
+    "seed:pages:clean": "node scripts/seed-custom-pages.js --clean"
   },
   "engines": {
     "node": ">=18"

@@ -9,7 +9,7 @@ defineProps({ showAd: { type: Boolean, default: false } });
 <template>
   <AdZone v-if="showAd" position="footer" />
   <footer class="foot">
-    NavHub<span v-if="!store.loading && store.sites.length"> · {{ store.sites.length }} 个网站 · {{ store.categories.length }} 个分类</span>
+    NavHub<span v-if="!store.loading && store.visibleSites.length"> · {{ store.visibleSites.length }} 个网站 · {{ store.categories.length }} 个分类</span>
     <span class="sep">·</span>
     <a class="admin-link" href="/settings" @click.prevent="navigate('/settings')">管理</a>
   </footer>

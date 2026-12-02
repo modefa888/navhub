@@ -17,6 +17,7 @@ import AppCard from '../apps/AppCard.vue';
 import MediaAdmin from './MediaAdmin.vue';
 import ArticleAdmin from './ArticleAdmin.vue';
 import BookAdmin from './BookAdmin.vue';
+import CustomPageAdmin from './CustomPageAdmin.vue';
 import ImageBedAdmin from './ImageBedAdmin.vue';
 import TagInput from '../common/TagInput.vue';
 import { marked } from 'marked';
@@ -30,7 +31,7 @@ const emit = defineEmits(['close']);
 const props = defineProps({ page: { type: Boolean, default: false } });
 // 当前模块:写入 localStorage,刷新 /settings 后自动恢复到上次打开的模块(如 APP)
 const ADMIN_TAB_KEY = 'navhub_admin_tab';
-const VALID_TABS = ['sites', 'cats', 'ads', 'apps', 'media', 'articles', 'books', 'comments', 'import', 'log', 'dash', 'wap', 'account', 'images'];
+const VALID_TABS = ['sites', 'cats', 'ads', 'apps', 'media', 'articles', 'books', 'pages', 'comments', 'import', 'log', 'dash', 'wap', 'account', 'images'];
 function readSavedTab() {
   try {
     const saved = localStorage.getItem(ADMIN_TAB_KEY);
@@ -54,6 +55,8 @@ const commentsLoading = ref(false);
 const cmEnvOpen = ref({});
 const CM_DEVICE_ICON = { desktop: '💻', mobile: '📱', tablet: '💻', bot: '🤖', unknown: '❔' };
 const cmDeviceIcon = (c) => CM_DEVICE_ICON[c.deviceKey] || '💻';
+// 评论所属目标类型展示名（含自定义页面）
+const COMMENT_TARGET_LABEL = { site: '网站', app: 'APP', media: '影视', article: '文章', book: '图书', customPage: '自定义页面' };
 // 「已恢复显示」的悬浮提示:什么时候、被谁重新放出来的
 function cmRestoredTitle(c) {
   const t = c.restoredAt ? new Date(c.restoredAt).toLocaleString('zh-CN', { hour12: false }) : '';
@@ -87,7 +90,7 @@ async function loadComments() {
 }
 watch(tab, (v) => {
   if (v === 'comments') loadComments();
-  if (v === 'log') loadOpLogs(true);
+  if (v === 'log') { loadOpLogs(true); loadDailyStats(); }
   if (v === 'dash') loadData(true);
   if (v === 'wap') loadWapStats();
   if (v === 'media') mediaAdminRef.value?.load();
@@ -115,6 +118,7 @@ const settingsOpen = ref(false);
 const settingsSaving = ref(false);
 const cmSettings = reactive({
   enabled: true,
+  hideModule: false,
   interval: 0,
   keywordsText: '',
   requireEmail: false,
@@ -127,6 +131,7 @@ async function openCommentSettings() {
   try {
     const s = await api.commentSettings();
     cmSettings.enabled = s.enabled !== false;
+    cmSettings.hideModule = s.hideModule === true;
     cmSettings.interval = s.interval || 0;
     cmSettings.keywordsText = (s.keywords || []).join(', ');
     cmSettings.requireEmail = s.requireEmail === true;
@@ -225,6 +230,7 @@ async function saveCommentSettings() {
       .filter(Boolean);
     const saved = await api.saveCommentSettings({
       enabled: cmSettings.enabled,
+      hideModule: cmSettings.hideModule,
       interval: cmSettings.interval,
       keywords,
       requireEmail: cmSettings.requireEmail,
@@ -286,7 +292,7 @@ function onBackdrop() {
 }
 
 /* ===== 数据备份(JSON):网站 / APP / 影视 / 广告 的导出与导入 ===== */
-const KIND_LABEL = { sites: '网站', apps: 'APP', media: '影视', articles: '文章', books: '图书', ads: '广告' };
+const KIND_LABEL = { sites: '网站', apps: 'APP', media: '影视', articles: '文章', books: '图书', customPages: '自定义页面', ads: '广告' };
 const jsonModeOptions = [
   { value: 'merge', label: '合并模式(跳过已存在)' },
   { value: 'replace', label: '覆盖模式(清空后导入)' },
@@ -303,6 +309,7 @@ const EXPORT_META = {
   media: { label: '影视分享数据', icon: '🎬', desc: '影视条目、分类、海报与分享链接' },
   articles: { label: '文章数据', icon: '📰', desc: '文章、分类、封面与正文' },
   books: { label: '图书数据', icon: '📚', desc: '图书、分类、封面与元数据' },
+  customPages: { label: '自定义页面数据', icon: '🧩', desc: '页面路径、区块顺序与各块填写的数据' },
   ads: { label: '广告数据', icon: '📣', desc: '广告位、投放内容与排序' },
 };
 const exportKinds = Object.entries(EXPORT_META).map(([value, meta]) => ({ value, ...meta }));
@@ -449,8 +456,9 @@ function confirmExportDownload() {
 
 // 从导出文件结构自动识别数据类型
 function detectJsonKind(items, declared) {
-  if (['sites', 'apps', 'media', 'articles', 'books', 'ads'].includes(declared)) return declared;
+  if (['sites', 'apps', 'media', 'articles', 'books', 'customPages', 'ads'].includes(declared)) return declared;
   const s = items[0] || {};
+  if ('slug' in s && 'blocks' in s) return 'customPages';
   if ('isbn' in s || 'translator' in s || 'publisher' in s) return 'books';
   if ('cover' in s && 'details' in s && !('poster' in s) && !('backdrop' in s)) return 'articles';
   if ('poster' in s || 'backdrop' in s || 'links' in s || 'cast' in s) return 'media';
@@ -470,7 +478,7 @@ function onImportJsonFile(e) {
       const items = Array.isArray(data) ? data : data.items;
       if (!Array.isArray(items) || !items.length) throw new Error('文件里没有可导入的数据');
       const kind = detectJsonKind(items, data.kind);
-      if (!kind) throw new Error('无法识别数据类型(需要网站 / APP / 影视 / 广告的导出文件)');
+      if (!kind) throw new Error('无法识别数据类型(需要网站 / APP / 影视 / 文章 / 图书 / 自定义页面 / 广告的导出文件)');
       Object.assign(jsonImport, {
         file: f.name, kind, items, count: items.length, mode: 'merge',
         categories: Array.isArray(data.categories) ? data.categories : [],
@@ -678,6 +686,9 @@ function moveRow(kind, id, overId) {
     return;
   }
   if (kind === 'app') {
+    const dragged = adminApps.value.find((x) => x._id === id);
+    const target = adminApps.value.find((x) => x._id === overId);
+    if (!dragged || !target || (dragged.category || '') !== (target.category || '')) return; // 跨分类排序不支持
     const list = [...adminApps.value];
     const from = list.findIndex((x) => x._id === id);
     const to = list.findIndex((x) => x._id === overId);
@@ -1045,7 +1056,7 @@ function toggleGlobalSectionHidden(key, type) {
 /* ===== 网站 CRUD ===== */
 const siteForm = reactive({
   _id: '', name: '', url: '', description: '', details: '', icon: '', tags: '', screenshot: '',
-  needVerify: false, categoryId: '', subcategory: '',
+  needVerify: false, enabled: true, categoryId: '', subcategory: '',
   useGlobalSections: true,
   sectionOrder: normalizeSections([], SITE_SECTIONS),
   customSectionOrder: normalizeSections([], SITE_SECTIONS), // 独立排序的备份,切回统一时保留
@@ -1199,7 +1210,7 @@ async function openAddSite(catId) {
   await loadGlobalSiteSections();
   Object.assign(siteForm, {
     _id: '', name: '', url: '', description: '', details: '', icon: '', tags: '', screenshot: '',
-    needVerify: false, subcategory: '', useGlobalSections: true,
+    needVerify: false, enabled: true, subcategory: '', useGlobalSections: true,
     sectionOrder: [...globalSiteSections.value],
     customSectionOrder: normalizeSections([], SITE_SECTIONS),
     hiddenSections: [...globalSiteHidden.value],
@@ -1225,6 +1236,7 @@ async function openEditSite(site) {
     tags: (site.tags || []).join(', '),
     screenshot: site.screenshot || '',
     needVerify: site.needVerify === true,
+    enabled: site.enabled !== false,
     subcategory: site.subcategory || '',
     useGlobalSections: useGlobal,
     sectionOrder: useGlobal ? [...globalSiteSections.value] : custom,
@@ -1416,6 +1428,22 @@ async function saveSite() {
     }
     siteModalOpen.value = false;
     showToast(useGlobal ? '已保存(使用全站统一排序)' : '已保存(当前网站独立排序)');
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+// 网站上线/停用切换:后端写入 enabled,前台 visibleSites 自动过滤;
+// 热门榜由后端过滤,重新拉取同步;分类计数按启用状态增减。
+async function toggleSiteEnabled(site) {
+  try {
+    const next = site.enabled === false;
+    const updated = await api.updateSite(site._id, { enabled: next });
+    const i = store.sites.findIndex((s) => s._id === site._id);
+    if (i !== -1) store.sites[i] = { ...store.sites[i], ...updated };
+    bumpSiteCount(site.category?._id || site.category, next ? 1 : -1);
+    api.topSites(12).then((list) => (store.topSites = list)).catch(() => {});
+    showToast(next ? '已上线' : '已停用');
   } catch (e) {
     showToast(e.message);
   }
@@ -1635,6 +1663,9 @@ async function refreshStoreAds() {
 
 const POS_LABEL = { banner: '首页横幅', inline: '分类之间', sidebar: '侧栏', footer: '页脚上方', detail: '详情页', detailL: '详情页左侧', detailR: '详情页右侧', appinline: 'APP 区块之间', categoryL: '分类页左侧', categoryR: '分类页右侧' };
 const TYPE_LABEL = { image: '图片', text: '文字卡片', html: '代码', card: '网站模拟卡片', appcard: '分类模拟卡片(APP/影视/文章/图书)' };
+// 列表行用的类型图标徽章
+const AD_TYPE_ICON = { image: '🖼️', text: '📝', html: '🧩', card: '🃏', appcard: '🎴' };
+const AD_TYPE_TONE = { image: 'blue', text: 'emerald', html: 'violet', card: 'amber', appcard: 'rose' };
 // inline 广告在列表里显示它挂在哪个分类之后;模拟卡片则显示混入哪个分类网格
 function posLabel(a) {
   if (a.type === 'appcard') return `分类模拟卡片 · ${a.appCategory || '默认分类'}`;
@@ -1886,6 +1917,72 @@ const PvSlot = {
     };
   },
 };
+/* ===== 列表行「效果」弹层:复用同一套骨架,但渲染列表里点开的那一条真实广告 ===== */
+const adEffectAd = ref(null);
+const effectStageWrap = ref(null);
+const effectScale = ref(1);
+// 该广告在骨架里高亮的槽位(与表单预览 previewSlot 同一规则)
+const effectSlot = computed(() => {
+  const a = adEffectAd.value;
+  if (!a) return '';
+  if (a.type === 'card' || (a.type === 'appcard' && a.cardStyle === 'site')) return 'cardgrid';
+  if (a.type === 'appcard') return 'appgrid';
+  return a.position;
+});
+// 分类模拟卡片的卡片外观:显式 cardStyle 优先,否则按目标分类推断
+const effectCardKind = computed(() => {
+  const a = adEffectAd.value;
+  if (!a) return 'app';
+  if (CATEGORY_TYPES.includes(a.cardStyle)) return a.cardStyle;
+  const n = a.appCategory;
+  if (store.mediaCategories.some((c) => c.name === n)) return 'media';
+  if (store.articleCategories.some((c) => c.name === n)) return 'article';
+  if (store.bookCategories.some((c) => c.name === n)) return 'book';
+  return 'app';
+});
+// 与 PvSlot 同构,但数据取自 adEffectAd(而非正在编辑的 adForm)
+const EffectSlot = {
+  props: { name: { type: String, required: true }, label: { type: String, default: '' } },
+  setup(props) {
+    return () => {
+      const a = adEffectAd.value;
+      const active = !!a && effectSlot.value === props.name;
+      const isCardGrid = props.name === 'cardgrid' || props.name === 'appgrid';
+      let content;
+      if (!active) {
+        content = h('span', { class: 'pv-slot-idle' }, props.label);
+      } else {
+        const adNode = h(AdPreviewItem, { ad: a, position: a.position, cardKind: effectCardKind.value });
+        content = isCardGrid
+          ? h('div', { class: 'pv-grid-preview' }, [h('i', { class: 'pv-grid-ph' }), adNode, h('i', { class: 'pv-grid-ph' })])
+          : adNode;
+      }
+      return h('div', { class: ['pv-slot', { on: active, grid: isCardGrid }] }, [content]);
+    };
+  },
+};
+function fitEffect() {
+  const el = effectStageWrap.value;
+  if (!el) return;
+  const avail = el.clientWidth - 24;
+  effectScale.value = Math.min(1, Math.max(0.2, avail / SKELETON_W));
+}
+function openAdEffect(a) {
+  adEffectAd.value = a;
+  nextTick(fitEffect);
+}
+let effectRO = null;
+watch(adEffectAd, async (a) => {
+  effectRO?.disconnect();
+  effectRO = null;
+  if (!a) return;
+  await nextTick();
+  fitEffect();
+  effectRO = new ResizeObserver(fitEffect);
+  if (effectStageWrap.value) effectRO.observe(effectStageWrap.value);
+});
+onBeforeUnmount(() => effectRO?.disconnect());
+
 function fitPreview() {
   const el = stageWrap.value;
   if (!el) return;
@@ -2201,6 +2298,27 @@ const filteredApps = computed(() =>
     return true;
   })
 );
+// 按一级分类分组显示(布局对齐网站列表):先按分类目录顺序,再补上列表里用到但目录没有的分类
+const groupedApps = computed(() => {
+  const apps = filteredApps.value;
+  const names = [];
+  const add = (name) => { if (!names.includes(name)) names.push(name); };
+  store.appCategories.forEach((c) => {
+    if (!appFilterCat.value || c.name === appFilterCat.value) add(c.name);
+  });
+  apps.forEach((a) => add(a.category || ''));
+  return names
+    .map((name) => {
+      const cat = store.appCategories.find((c) => c.name === name);
+      return {
+        key: name || '__none__',
+        name: name || '未分类',
+        emoji: cat?.emoji || '📱',
+        apps: apps.filter((a) => (a.category || '') === name),
+      };
+    })
+    .filter((g) => g.apps.length || (appFilterCat.value && !appFilterSub.value));
+});
 const PLATFORM_OPTIONS = [
   { value: 'android', label: '🤖 Android' },
   { value: 'ios', label: '🍎 iOS' },
@@ -3669,36 +3787,151 @@ const opLogPage = ref(1);
 const opLogLoading = ref(false);
 const opLogTarget = ref('');
 const opLogQuery = ref('');
+const opLogDate = ref(''); // 按天查看:YYYY-MM-DD,空串表示全部日期
 const opLogReverting = ref('');
 const opLogError = ref('');
 const opLogStats = reactive({ all: 0, today: 0, reverted: 0, byTarget: {} });
+// 按天统计卡片:最近 7 天每天的操作量,点某天直接筛选那一天
+const dailyStats = ref([]);
+const dailyTotal = ref(0);
+const dailyLoading = ref(false);
+const activeDates = ref(new Set()); // 近半年有操作记录的日期,用于禁用空白日期
+function dailyBarHeight(n) {
+  const max = Math.max(1, ...dailyStats.value.map((d) => d.count));
+  return `${Math.max(4, Math.round((n / max) * 100))}%`;
+}
 
 const LOG_ACTION_LABEL = {
   create: '新增', update: '修改', delete: '删除', reorder: '排序',
   import: '导入', export: '导出', review: '审核', password: '改密', login: '登录',
 };
-const LOG_TARGET_LABEL = {
-  site: '网站', category: '分类', subcategory: '二级分类', ad: '广告', app: 'APP',
-  'app-category': 'APP 分类', 'app-subcategory': 'APP 二级分类', comment: '评论',
-  import: '数据导入', layout: '首页布局', 'comment-settings': '评论设置', auth: '账号',
+// 与后端 server/middleware/audit.js RESOURCES 的 key/label/icon 保持一致，
+// 旧日志里常见的别名也在这里兜底，避免详情页出现裸英文 target。
+const LOG_TARGET_META = {
+  site: { label: '网站', icon: '🌐' },
+  category: { label: '分类', icon: '📂' },
+  subcategory: { label: '二级分类', icon: '🏷️' },
+  ad: { label: '广告', icon: '📢' },
+  'ad-settings': { label: '广告设置', icon: '🎛️' },
+  app: { label: 'APP', icon: '📱' },
+  'app-category': { label: 'APP 分类', icon: '🗂️' },
+  'app-subcategory': { label: 'APP 二级分类', icon: '🏷️' },
+  media: { label: '影视分享', icon: '🎬' },
+  'media-category': { label: '影视分类', icon: '🎞️' },
+  'media-subcategory': { label: '影视二级分类', icon: '🏷️' },
+  article: { label: '文章', icon: '📰' },
+  'article-category': { label: '文章分类', icon: '🗃️' },
+  'article-subcategory': { label: '文章二级分类', icon: '🏷️' },
+  book: { label: '图书', icon: '📚' },
+  'book-category': { label: '图书分类', icon: '📚' },
+  'book-subcategory': { label: '图书二级分类', icon: '🏷️' },
+  'custom-pages': { label: '自定义页面', icon: '📄' },
+  'custom-page': { label: '自定义页面', icon: '📄' },
+  comment: { label: '评论', icon: '💬' },
+  import: { label: '数据导入', icon: '📥' },
+  layout: { label: '首页布局', icon: '🧩' },
+  'comment-settings': { label: '评论设置', icon: '⚙️' },
+  auth: { label: '账号', icon: '🔑' },
+  'wap-stats': { label: 'WAP 统计', icon: '📊' },
+  imagebed: { label: '图床', icon: '🖼️' },
 };
-const LOG_TARGET_ICON = {
-  site: '🌐', category: '📂', subcategory: '🏷️', ad: '📢', app: '📱',
-  'app-category': '🗂️', 'app-subcategory': '🏷️', comment: '💬',
-  import: '📥', layout: '🧩', 'comment-settings': '⚙️', auth: '🔑',
+const logTargetMeta = (target) => LOG_TARGET_META[target] || { label: target || '其它', icon: '•' };
+// 按模块统一配色，日志行图标徽章、统计卡、筛选胶囊共用
+const LOG_TARGET_TONE = {
+  site: 'blue', category: 'amber', subcategory: 'amber', ad: 'rose', 'ad-settings': 'rose', app: 'violet',
+  'app-category': 'violet', 'app-subcategory': 'violet', media: 'cyan',
+  'media-category': 'cyan', 'media-subcategory': 'cyan', article: 'emerald',
+  'article-category': 'emerald', 'article-subcategory': 'emerald', book: 'orange',
+  'book-category': 'orange', 'book-subcategory': 'orange',
+  'custom-pages': 'indigo', 'custom-page': 'indigo', comment: 'sky',
+  import: 'indigo', layout: 'teal', 'comment-settings': 'slate', auth: 'slate',
+  'wap-stats': 'teal', imagebed: 'pink',
 };
+const logTone = (target) => LOG_TARGET_TONE[target] || 'slate';
 const LOG_FILTERS = [
-  { value: '', label: '全部', icon: '🗂️' },
-  { value: 'site', label: '网站', icon: '🌐' },
-  { value: 'category', label: '分类', icon: '📂' },
-  { value: 'app', label: 'APP', icon: '📱' },
-  { value: 'ad', label: '广告', icon: '📢' },
-  { value: 'comment', label: '评论', icon: '💬' },
-  { value: 'import', label: '导入导出', icon: '📥' },
-  { value: 'layout', label: '布局', icon: '🧩' },
-  { value: 'comment-settings', label: '设置', icon: '⚙️' },
-  { value: 'auth', label: '账号', icon: '🔑' },
+  { value: '', label: '全部', icon: '🗂️', tone: 'slate' },
+  { value: 'site', label: '网站', icon: '🌐', tone: 'blue' },
+  { value: 'category', label: '分类', icon: '📂', tone: 'amber' },
+  { value: 'app', label: 'APP', icon: '📱', tone: 'violet' },
+  { value: 'media', label: '影视', icon: '🎬', tone: 'cyan' },
+  { value: 'article', label: '文章', icon: '📰', tone: 'emerald' },
+  { value: 'book', label: '图书', icon: '📚', tone: 'orange' },
+  { value: 'custom-pages', label: '页面', icon: '📄', tone: 'indigo' },
+  { value: 'ad', label: '广告', icon: '📢', tone: 'rose' },
+  { value: 'comment', label: '评论', icon: '💬', tone: 'sky' },
+  { value: 'import', label: '导入导出', icon: '📥', tone: 'indigo' },
+  { value: 'layout', label: '布局', icon: '🧩', tone: 'teal' },
+  { value: 'comment-settings', label: '设置', icon: '⚙️', tone: 'slate' },
+  { value: 'auth', label: '账号', icon: '🔑', tone: 'slate' },
 ];
+
+// 本地日期字符串(YYYY-MM-DD),给日期选择框的「今天」快捷用
+function localDateStr(d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+const logToday = localDateStr();
+const logFiltered = computed(() => !!(opLogTarget.value || opLogQuery.value || opLogDate.value));
+
+// 自定义日期日历(替代原生 <input type="date"> 弹窗)
+const datePickerOpen = ref(false);
+const datePickerRef = ref(null);
+const datePickerPos = reactive({ top: 0, left: 0 });
+const datePickerMonth = ref(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+const datePickerCells = computed(() => {
+  const y = datePickerMonth.value.getFullYear();
+  const m = datePickerMonth.value.getMonth();
+  const first = new Date(y, m, 1);
+  const start = new Date(y, m, 1 - ((first.getDay() + 6) % 7)); // 周一开头
+  const now = new Date();
+  now.setHours(0, 0, 0, 0);
+  return Array.from({ length: 42 }, (_, i) => {
+    const d = new Date(start);
+    d.setDate(start.getDate() + i);
+    const key = localDateStr(d);
+    const hasLog = activeDates.value.has(key);
+    return {
+      key: i,
+      date: key,
+      day: d.getDate(),
+      inMonth: d.getMonth() === m,
+      // 跨月且有记录的日期不该和「无记录」一样淡,否则看起来像不可点
+      out: d.getMonth() !== m && !hasLog,
+      today: key === logToday,
+      selected: key === opLogDate.value,
+      future: d > now,
+      empty: !hasLog,
+    };
+  });
+});
+function shiftLogMonth(n) {
+  const d = datePickerMonth.value;
+  datePickerMonth.value = new Date(d.getFullYear(), d.getMonth() + n, 1);
+}
+function toggleDatePicker() {
+  if (!datePickerOpen.value) {
+    if (opLogDate.value) {
+      const [y, m] = opLogDate.value.split('-').map(Number);
+      if (y && m) datePickerMonth.value = new Date(y, m - 1, 1);
+    }
+    // 弹层挂到 body,避免被面板 overflow:hidden 裁切;下方空间不够就向上展开
+    const el = datePickerRef.value;
+    if (el) {
+      const r = el.getBoundingClientRect();
+      const popH = 280;
+      const left = Math.max(8, Math.min(r.left, window.innerWidth - 240));
+      const top = window.innerHeight - r.bottom >= popH + 12
+        ? r.bottom + 6
+        : Math.max(8, r.top - popH - 6);
+      Object.assign(datePickerPos, { top, left });
+    }
+  }
+  datePickerOpen.value = !datePickerOpen.value;
+}
+function pickLogDate(value) {
+  datePickerOpen.value = false;
+  setLogDate(value);
+}
 
 function fmtLogTime(v) {
   const d = new Date(v);
@@ -3741,6 +3974,7 @@ async function loadOpLogs(reset = true) {
       page: opLogPage.value,
       limit: 30,
       target: opLogTarget.value,
+      date: opLogDate.value,
       q: opLogQuery.value.trim(),
     });
     opLogs.value = reset ? r.items : [...opLogs.value, ...r.items];
@@ -3754,6 +3988,23 @@ async function loadOpLogs(reset = true) {
       : (e.message || '记录加载失败');
   } finally {
     opLogLoading.value = false;
+  }
+}
+
+async function loadDailyStats() {
+  if (dailyLoading.value) return;
+  dailyLoading.value = true;
+  try {
+    const r = await api.oplogsDaily(7);
+    dailyStats.value = Array.isArray(r.items) ? r.items : [];
+    dailyTotal.value = r.total || 0;
+    activeDates.value = new Set(Array.isArray(r.activeDates) ? r.activeDates : []);
+  } catch {
+    dailyStats.value = [];
+    dailyTotal.value = 0;
+    activeDates.value = new Set();
+  } finally {
+    dailyLoading.value = false;
   }
 }
 
@@ -3777,11 +4028,21 @@ function setOpLogTarget(value) {
   loadOpLogs(true);
 }
 
+function setLogDate(value) {
+  if (opLogDate.value === value) return;
+  opLogDate.value = value;
+  loadOpLogs(true);
+}
+
 const REVERTABLE_TARGET = new Set([
   'site', 'category', 'subcategory', 'ad', 'app', 'app-category', 'app-subcategory',
 ]);
 function canRevert(rec) {
   if (rec.reverted) return false;
+  // 修改 / 审核:只有审计时存了旧值的记录才能还原(旧数据没有这份快照)
+  if (rec.action === 'update' || rec.action === 'review') {
+    return Object.keys(rec.revertFields || {}).length > 0;
+  }
   if (rec.action === 'create') return REVERTABLE_TARGET.has(rec.target) && (rec.entityIds?.length || 0) > 0;
   if (rec.action === 'import') return (rec.entityIds?.length || 0) > 0;
   return false;
@@ -3799,6 +4060,8 @@ const REVERT_DELETE = {
 
 async function revertOpLog(rec) {
   if (!canRevert(rec) || opLogReverting.value) return;
+  const isEdit = rec.action === 'update' || rec.action === 'review';
+  const fieldCount = Object.keys(rec.revertFields || {}).length;
   const siteCount = rec.entityIds?.length || 0;
   const catCount = rec.catIds?.length || 0;
   const what = [
@@ -3806,8 +4069,10 @@ async function revertOpLog(rec) {
     catCount ? `${catCount} 个新建分类` : '',
   ].filter(Boolean).join('、') || '本次新增的数据';
   const ok = await confirmRef.value.confirm({
-    title: '回撤本次操作',
-    message: `将删除${what},确定回撤吗?`,
+    title: isEdit ? '还原本次修改' : '回撤本次操作',
+    message: isEdit
+      ? `将把本次修改的 ${fieldCount} 个字段还原为修改前的值,确定回撤吗?`
+      : `将删除${what},确定回撤吗?`,
     confirmText: '回撤',
     danger: true,
   });
@@ -3819,22 +4084,27 @@ async function revertOpLog(rec) {
     try { await fn(); } catch { failed++; }
   };
   try {
-    if (rec.action === 'import') {
-      for (const id of rec.entityIds || []) await run(() => api.deleteSite(id, true));
-      // 分类里若还有别处加进来的网站就保留,避免误删
-      for (const id of rec.catIds || []) {
-        const hasOther = store.sites.some(
-          (s) => String(s.category?._id || s.category) === id && !(rec.entityIds || []).includes(s._id)
-        );
-        if (!hasOther) await run(() => api.deleteCategory(id, true));
-      }
+    if (isEdit) {
+      // 修改类回撤由服务端按日志里的旧值写回,并清缓存
+      await api.markOplogReverted(rec._id);
     } else {
-      const remove = REVERT_DELETE[rec.target];
-      if (remove) for (const id of rec.entityIds || []) await run(() => remove(id));
+      if (rec.action === 'import') {
+        for (const id of rec.entityIds || []) await run(() => api.deleteSite(id, true));
+        // 分类里若还有别处加进来的网站就保留,避免误删
+        for (const id of rec.catIds || []) {
+          const hasOther = store.sites.some(
+            (s) => String(s.category?._id || s.category) === id && !(rec.entityIds || []).includes(s._id)
+          );
+          if (!hasOther) await run(() => api.deleteCategory(id, true));
+        }
+      } else {
+        const remove = REVERT_DELETE[rec.target];
+        if (remove) for (const id of rec.entityIds || []) await run(() => remove(id));
+      }
+      await api.markOplogReverted(rec._id);
     }
-    await api.markOplogReverted(rec._id);
     rec.reverted = true;
-    showToast(failed ? `已回撤(${failed} 项可能已被手动删除)` : '已回撤');
+    showToast(isEdit ? '已还原本次修改' : (failed ? `已回撤(${failed} 项可能已被手动删除)` : '已回撤'));
     await loadData(true);
     await loadOpLogs(true);
   } catch (e) {
@@ -3860,6 +4130,7 @@ async function onClearOpLogs() {
     opLogPage.value = 1;
     Object.assign(opLogStats, { all: 0, today: 0, reverted: 0, byTarget: {} });
     showToast('记录已清空');
+    await loadDailyStats();
   } catch (e) {
     showToast(e.message || '清空失败');
   }
@@ -4398,7 +4669,7 @@ async function doLogout() {
 onMounted(() => {
   const v = tab.value;
   if (v === 'comments') loadComments();
-  else if (v === 'log') loadOpLogs(true);
+  else if (v === 'log') { loadOpLogs(true); loadDailyStats(); }
   else if (v === 'dash') loadData(true);
   else if (v === 'wap') loadWapStats();
   else if (v === 'media') nextTick(() => mediaAdminRef.value?.load());
@@ -4421,7 +4692,7 @@ defineExpose({ openAddSite });
       </div>
 
       <div class="tabs">
-        <button v-for="t in [['sites','网站'],['cats','分类'],['ads','广告'],['apps','APP'],['media','影视'],['articles','文章'],['books','图书'],['comments','评论'],['import','导入'],['log','记录'],['dash','统计'],['wap','WAP'],['account','账号'],['images','图床']]" :key="t[0]"
+        <button v-for="t in [['sites','网站'],['cats','分类'],['ads','广告'],['apps','APP'],['media','影视'],['articles','文章'],['books','图书'],['pages','页面'],['comments','评论'],['import','导入'],['log','记录'],['dash','统计'],['wap','WAP'],['account','账号'],['images','图床']]" :key="t[0]"
           class="tab" :class="{ active: tab === t[0] }" @click="tab = t[0]">{{ t[1] }}</button>
       </div>
 
@@ -4457,7 +4728,13 @@ defineExpose({ openAddSite });
                   <b>{{ s.name }}</b>
                   <span v-if="s.subcategory" class="sub-badge">{{ s.subcategory }}</span>
                   <span class="url">{{ s.url.replace(/^https?:\/\//, '') }}</span>
+                  <span v-if="s.enabled === false" class="site-off-tag">已停用</span>
                 </div>
+                <button class="btn small site-toggle" :class="{ 'toggle-on': s.enabled !== false, 'toggle-off': s.enabled === false }"
+                  :title="s.enabled === false ? '点击重新上线(前台显示)' : '点击停用(前台隐藏)'"
+                  @click="toggleSiteEnabled(s)">
+                  {{ s.enabled === false ? '已停用' : '已上线' }}
+                </button>
                 <div class="ops">
                   <button class="btn small" @click="openEditSite(s)">编辑</button>
                   <button class="btn small danger" @click="removeSite(s)">删除</button>
@@ -4748,22 +5025,25 @@ defineExpose({ openAddSite });
               @pointerdown="onRowPointerDown($event, 'ad', a)"
             >
               <span class="drag-handle" title="拖拽排序">⋮⋮</span>
-              <div class="meta">
-                <b>{{ a.name }}</b>
-                <span class="url">
-                  {{ posLabel(a) }} · {{ TYPE_LABEL[a.type] }} · {{ a.clicks || 0 }} 次点击
-                  <template v-if="a.type === 'card' || a.type === 'appcard'">
-                    · <span class="scope-badge">{{ (a.scope || 'home') === 'shared' ? '🔗 共用' : (a.scope || 'home') === 'category' ? '分类页卡片' : '首页卡片' }}</span>
-                  </template>
-                  <template v-if="adTimeStatus(a)">
-                    · <span :class="'ad-time-' + adTimeClass(a)">{{ adTimeStatus(a) }}</span>
-                  </template>
-                </span>
+              <span class="ad-type-badge" :class="'tone-' + AD_TYPE_TONE[a.type]" :title="TYPE_LABEL[a.type]">{{ AD_TYPE_ICON[a.type] || '📢' }}</span>
+              <div class="ad-main">
+                <div class="ad-title-row">
+                  <b>{{ a.name }}</b>
+                  <span class="ad-mini-id" :title="a._id">#{{ String(a._id || '').slice(-6) }}</span>
+                </div>
+                <div class="ad-sub-row">
+                  <span class="ad-pos">{{ posLabel(a) }}</span>
+                  <span class="ad-sep">·</span>
+                  <span>{{ a.clicks || 0 }} 次点击</span>
+                  <span v-if="a.type === 'card' || a.type === 'appcard'" class="scope-badge">{{ (a.scope || 'home') === 'shared' ? '🔗 共用' : (a.scope || 'home') === 'category' ? '分类页卡片' : '首页卡片' }}</span>
+                  <span v-if="adTimeStatus(a)" class="ad-time" :class="'ad-time-' + adTimeClass(a)">{{ adTimeStatus(a) }}</span>
+                </div>
               </div>
-              <button class="btn small" :class="{ 'toggle-on': a.enabled, 'toggle-off': !a.enabled }" @click="toggleAd(a)">
+              <button class="btn small ad-toggle" :class="{ 'toggle-on': a.enabled, 'toggle-off': !a.enabled }" @click="toggleAd(a)">
                 {{ a.enabled ? '已上线' : '已停用' }}
               </button>
               <div class="ops">
+                <button class="btn small ad-effect-btn" title="查看这条广告在前台的实际显示效果" @click="openAdEffect(a)">👁 效果</button>
                 <button class="btn small" @click="openEditAd(a)">编辑</button>
                 <button class="btn small danger" @click="removeAd(a)">删除</button>
               </div>
@@ -4777,47 +5057,54 @@ defineExpose({ openAddSite });
       <div v-if="tab === 'apps'" class="pane">
         <div class="pane-head bar-head">
           <SelectMenu v-model="appCatFilter" class="slim" :options="appFilterOptions" placeholder="全部分类" />
-          <span class="hint bar-hint" title="APP 分类可自定义(在表单里直接输入新分类名即可);支持上传多张运行截图">
-            APP 分类可自定义;支持多张运行截图,详情页可横向滚动查看
+          <span class="hint bar-hint" title="按一级分类分组显示;同一分类内可拖拽 ⋮⋮ 调整 APP 顺序,详情页同步更新">
+            按分类分组显示;同一分类内可拖拽 ⋮⋮ 调整 APP 顺序
           </span>
           <button class="btn" @click="openGlobalAppModal">🧩 全站详情页排序</button>
           <button class="btn primary bar-add" @click="openAddApp()">＋ 添加 APP</button>
         </div>
         <div class="pane-body">
-          <div class="list">
-            <div v-for="a in filteredApps" :key="a._id" class="item app-row"
-              data-drag-kind="app" :data-drag-id="a._id"
-              :class="{ dragging: draggingId === a._id }"
-              @pointerdown="onRowPointerDown($event, 'app', a)"
-            >
-              <span class="drag-handle" title="拖拽排序">⋮⋮</span>
-              <span class="mini-thumb">
-                <img v-if="a.icon" :src="a.icon" alt="" referrerpolicy="no-referrer" />
-                <span v-else class="fb">{{ (a.name || '?').charAt(0).toUpperCase() }}</span>
-              </span>
-              <div class="meta">
-                <b>{{ a.name }}</b>
-                <span class="url">
-                  <em :class="a.subcategory || a.category ? 'app-cat' : 'app-cat none'">{{ a.subcategory || a.category || '未分类' }}</em>
-                  · {{ PLATFORM_LABEL[a.platform] || 'Android' }}<template v-if="a.version"> · v{{ a.version }}</template>
-                  · {{ (a.screenshots || []).length }} 张截图 · {{ a.clicks || 0 }} 次下载
+          <template v-for="group in groupedApps" :key="group.key">
+            <div class="group-title">
+              <span>{{ group.emoji }} {{ group.name }}</span>
+              <span class="gc">{{ group.apps.length }}</span>
+            </div>
+            <div class="list">
+              <div v-for="a in group.apps" :key="a._id" class="item app-row"
+                data-drag-kind="app" :data-drag-id="a._id"
+                :class="{ dragging: draggingId === a._id }"
+                @pointerdown="onRowPointerDown($event, 'app', a)"
+              >
+                <span class="drag-handle" title="拖拽排序(同分类内)">⋮⋮</span>
+                <span class="mini-thumb">
+                  <img v-if="a.icon" :src="a.icon" alt="" referrerpolicy="no-referrer" />
+                  <span v-else class="fb">{{ (a.name || '?').charAt(0).toUpperCase() }}</span>
                 </span>
+                <div class="meta">
+                  <b>{{ a.name }}</b>
+                  <span v-if="a.subcategory" class="sub-badge">{{ a.subcategory }}</span>
+                  <span class="url">
+                    {{ PLATFORM_LABEL[a.platform] || 'Android' }}<template v-if="a.version"> · v{{ a.version }}</template>
+                    · {{ (a.screenshots || []).length }} 张截图 · {{ a.clicks || 0 }} 次下载
+                  </span>
+                </div>
+                <button class="btn small" :class="{ 'toggle-on': a.enabled, 'toggle-off': !a.enabled }" @click="toggleAppEnabled(a)">
+                  {{ a.enabled ? '已上线' : '已停用' }}
+                </button>
+                <div class="ops">
+                  <button class="btn small" @click="openEditApp(a)">编辑</button>
+                  <button class="btn small danger" @click="removeApp(a)">删除</button>
+                </div>
               </div>
-              <button class="btn small" :class="{ 'toggle-on': a.enabled, 'toggle-off': !a.enabled }" @click="toggleAppEnabled(a)">
-                {{ a.enabled ? '已上线' : '已停用' }}
-              </button>
-              <div class="ops">
-                <button class="btn small" @click="openEditApp(a)">编辑</button>
-                <button class="btn small danger" @click="removeApp(a)">删除</button>
-              </div>
+              <div v-if="!group.apps.length" class="empty">该分类下暂无 APP</div>
             </div>
-            <div v-if="appsErr" class="empty">
-              无法加载 APP 数据:{{ appsErr }}<br />
-              <span class="hint">如果是刚更新代码,请重启 Node 服务后再试</span>
-            </div>
-            <div v-else-if="!filteredApps.length" class="empty">
-              {{ adminApps.length ? '该分类下还没有 APP' : '还没有推荐 APP,点击右上角按钮添加' }}
-            </div>
+          </template>
+          <div v-if="appsErr" class="empty">
+            无法加载 APP 数据:{{ appsErr }}<br />
+            <span class="hint">如果是刚更新代码,请重启 Node 服务后再试</span>
+          </div>
+          <div v-else-if="!groupedApps.length" class="empty">
+            {{ adminApps.length ? '该分类下还没有 APP' : '还没有推荐 APP,点击右上角按钮添加' }}
           </div>
         </div>
       </div>
@@ -4835,6 +5122,11 @@ defineExpose({ openAddSite });
       <!-- 图书 -->
       <div v-if="tab === 'books'" class="pane">
         <BookAdmin ref="bookAdminRef" />
+      </div>
+
+      <!-- 自定义页面：拖拽公共组件拼装 -->
+      <div v-if="tab === 'pages'" class="pane">
+        <CustomPageAdmin />
       </div>
 
       <!-- 图床 -->
@@ -4871,7 +5163,7 @@ defineExpose({ openAddSite });
             <div v-for="c in cmVisible" :key="c._id" class="cm-row" :class="{ 'cm-pending': c.status === 'pending', 'cm-hidden': c.status === 'hidden' }">
               <div class="cm-main">
                 <div class="cm-meta">
-                  <span class="cm-target">{{ c.targetType === 'site' ? '网站' : (c.targetType === 'media' ? '影视' : c.targetType === 'article' ? '文章' : c.targetType === 'book' ? '图书' : 'APP') }} · {{ c.targetName }}</span>
+                  <span class="cm-target">{{ COMMENT_TARGET_LABEL[c.targetType] || 'APP' }} · {{ c.targetName }}</span>
                   <span class="cm-author">{{ c.author }}</span>
                   <span v-if="c.replyTo" class="cm-reply">回复 @{{ c.replyTo }}</span>
                   <span v-if="c.isAdmin" class="cm-admin">管理员</span>
@@ -5201,24 +5493,68 @@ defineExpose({ openAddSite });
 
         <div class="log-fixed">
           <div class="log-sum">
-            <div class="log-stat"><b>{{ opLogStats.all }}</b><span>累计操作</span></div>
-            <div class="log-stat"><b>{{ opLogStats.today }}</b><span>今日操作</span></div>
-            <div class="log-stat"><b>{{ opLogStats.reverted }}</b><span>已回撤</span></div>
-            <div class="log-stat wide"><b>{{ store.username || '管理员' }}</b><span>当前操作人</span></div>
+            <div class="log-stat tone-blue">
+              <span class="log-stat-ico">🧾</span>
+              <div class="log-stat-body"><b>{{ opLogStats.all }}</b><span>累计操作</span></div>
+            </div>
+            <div class="log-stat tone-emerald">
+              <span class="log-stat-ico">📈</span>
+              <div class="log-stat-body"><b>{{ opLogStats.today }}</b><span>今日操作</span></div>
+            </div>
+            <div class="log-stat tone-amber">
+              <span class="log-stat-ico">↩️</span>
+              <div class="log-stat-body"><b>{{ opLogStats.reverted }}</b><span>已回撤</span></div>
+            </div>
+            <div class="log-stat wide tone-violet">
+              <span class="log-stat-ico">👤</span>
+              <div class="log-stat-body"><b>{{ store.username || '管理员' }}</b><span>当前操作人</span></div>
+            </div>
+          </div>
+
+          <div v-if="dailyStats.length" class="log-daily">
+            <div class="log-daily-head">
+              <b>📊 按天统计</b>
+              <span>近 {{ dailyStats.length }} 天共 {{ dailyTotal }} 次操作</span>
+              <span v-if="dailyLoading" class="log-daily-loading">刷新中…</span>
+              <span v-else class="log-daily-hint">点柱子查看当天记录</span>
+            </div>
+            <div class="log-daily-bars">
+              <button v-for="d in dailyStats" :key="d.date" type="button" class="log-daily-day"
+                :class="{ active: opLogDate === d.date, today: d.date === logToday, zero: d.count === 0 }"
+                :disabled="d.count === 0"
+                :title="d.count ? `${d.date} · ${d.count} 次操作,点击查看当天记录` : `${d.date} · 无操作记录`"
+                @click="setLogDate(opLogDate === d.date ? '' : d.date)">
+                <span class="log-daily-bar-wrap">
+                  <span class="log-daily-bar" :style="{ height: dailyBarHeight(d.count) }"></span>
+                </span>
+                <em class="log-daily-num">{{ d.count }}</em>
+                <span class="log-daily-date">{{ d.date === logToday ? '今天' : d.date.slice(5) }}</span>
+              </button>
+            </div>
           </div>
 
           <div class="log-toolbar">
             <div class="log-chips">
               <button v-for="f in LOG_FILTERS" :key="f.value" type="button" class="log-chip"
-                :class="{ active: opLogTarget === f.value }" @click="setOpLogTarget(f.value)">
+                :class="['tone-' + f.tone, { active: opLogTarget === f.value }]" @click="setOpLogTarget(f.value)">
                 <span>{{ f.icon }}</span>{{ f.label }}
                 <em v-if="f.value && opLogStats.byTarget?.[f.value]">{{ opLogStats.byTarget[f.value] }}</em>
               </button>
             </div>
             <div class="log-tools">
               <span class="log-count">
-                共 <b>{{ opLogTotal }}</b> 条{{ opLogTarget || opLogQuery ? '(已筛选)' : '' }}
+                共 <b>{{ opLogTotal }}</b> 条{{ logFiltered ? '(已筛选)' : '' }}
               </span>
+              <div class="log-date-pick" ref="datePickerRef">
+                <button type="button" class="log-date-trigger" :class="{ active: !!opLogDate }"
+                  :title="opLogDate ? `按天查看:${opLogDate}` : '按天查看'" @click="toggleDatePicker">
+                  <span>📅</span><span class="log-date-value">{{ opLogDate || '选择日期' }}</span><span class="log-date-caret">▾</span>
+                </button>
+                <button type="button" class="log-date-today" :class="{ active: opLogDate === logToday }"
+                  @click="setLogDate(logToday)">今天</button>
+                <button v-if="opLogDate" type="button" class="log-date-clear" title="清除日期" @click="setLogDate('')">×</button>
+
+              </div>
               <input v-model="opLogQuery" class="log-search" type="search" placeholder="搜索对象 / 说明 / 操作人" />
             </div>
           </div>
@@ -5233,21 +5569,23 @@ defineExpose({ openAddSite });
           </div>
           <div v-else-if="!opLogs.length" class="log-empty">
             <span class="log-empty-ico">🧾</span>
-            <b>{{ opLogTarget || opLogQuery ? '没有匹配的操作记录' : '还没有操作记录' }}</b>
+            <b>{{ logFiltered ? '没有匹配的操作记录' : '还没有操作记录' }}</b>
             <span>
-              {{ opLogTarget || opLogQuery
-                ? '换个类型或关键词试试'
+              {{ logFiltered
+                ? '换个类型、日期或关键词试试'
                 : '在网站 / 分类 / APP / 广告等标签页里的新增、修改、删除都会记录在这里' }}
             </span>
           </div>
           <div v-else class="list log-list">
             <div v-for="r in opLogs" :key="r._id" class="item log-row"
               :class="{ undone: r.reverted, open: logOpen.has(r._id) }">
-              <span class="log-ico">{{ LOG_TARGET_ICON[r.target] || '•' }}</span>
+              <span class="log-ico" :class="'tone-' + logTone(r.target)" :title="logTargetMeta(r.target).label">
+                {{ logTargetMeta(r.target).icon }}
+              </span>
               <div class="meta">
                 <b>
                   <em class="log-act" :class="'a-' + r.action">{{ LOG_ACTION_LABEL[r.action] || r.action }}</em>
-                  {{ LOG_TARGET_LABEL[r.target] || r.target }}<template v-if="r.label"> · {{ r.label }}</template>
+                  {{ logTargetMeta(r.target).label }}<template v-if="r.label"> · {{ r.label }}</template>
                   <span v-if="r.changes && r.changes.length" class="log-num">{{ r.changes.length }} 项变更</span>
                 </b>
                 <div v-if="logTopChanges(r).length" class="log-diff">
@@ -6011,6 +6349,10 @@ defineExpose({ openAddSite });
           <input type="checkbox" v-model="siteForm.needVerify" />
           该站点有访问验证(详情页显示「需自行查看」,跳过延迟检测与自动截图)
         </label>
+        <label class="nv-check">
+          <input type="checkbox" v-model="siteForm.enabled" />
+          上线显示(取消勾选则前台不再展示该网站,后台仍可重新上线)
+        </label>
         <div class="actions">
           <button class="btn" @click="siteModalOpen = false">取消</button>
           <button class="btn primary" :disabled="!siteForm.name || !siteForm.url" @click="saveSite">保存</button>
@@ -6464,6 +6806,76 @@ defineExpose({ openAddSite });
           </div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- 广告效果预览弹层(列表行「👁 效果」进入,复用页面骨架渲染真实广告) -->
+  <div v-if="adEffectAd" class="overlay" @click.self="adEffectAd = null">
+    <div class="modal ad-effect-modal">
+      <div class="ad-effect-head">
+        <div>
+          <h3>👁 广告效果预览</h3>
+          <p class="hint">{{ adEffectAd.name }} · {{ posLabel(adEffectAd) }}</p>
+        </div>
+        <button class="btn small" @click="adEffectAd = null">关闭</button>
+      </div>
+      <div class="ad-effect-tags">
+        <span class="ad-effect-chip" :class="'tone-' + AD_TYPE_TONE[adEffectAd.type]">{{ AD_TYPE_ICON[adEffectAd.type] }} {{ TYPE_LABEL[adEffectAd.type] }}</span>
+        <span class="ad-effect-chip">{{ groupOfPos(adEffectAd.position) === 'home' ? '首页' : groupOfPos(adEffectAd.position) === 'detail' ? '详情页' : '分类页' }}</span>
+        <span v-if="adEffectAd.width || adEffectAd.height" class="ad-effect-chip">{{ adEffectAd.width || '自适应' }}×{{ adEffectAd.height || '自适应' }} px</span>
+        <span class="ad-effect-chip" :class="adEffectAd.enabled ? 'chip-on' : 'chip-off'">{{ adEffectAd.enabled ? '已上线' : '已停用' }}</span>
+      </div>
+      <div class="ad-preview-stage ad-effect-stage" ref="effectStageWrap">
+        <div class="pv-canvas" :style="{ width: previewRealW + 'px', zoom: effectScale }">
+          <div v-if="groupOfPos(adEffectAd.position) === 'home'" class="pv-page pv-home">
+            <div class="pv-topbar"><span class="pv-logo">N</span><span class="pv-search">🔍 搜索本站…</span><span class="pv-btn">本站</span></div>
+            <EffectSlot name="banner" label="顶部横幅(搜索框下方)" />
+            <div class="pv-body">
+              <div class="pv-side"><div class="pv-navline">网站分类</div><div class="pv-navline">APP 推荐</div><div class="pv-navline">影视分享</div><div class="pv-navline">文章</div><EffectSlot name="sidebar" label="侧栏竖幅" /></div>
+              <div class="pv-main">
+                <div class="pv-blocklabel">📁 网站分类区块 A</div>
+                <div class="pv-minicards"><i></i><i></i><i></i><i></i></div>
+                <EffectSlot name="inline" label="分类之间(文字/图片)" />
+                <div class="pv-blocklabel">📁 网站分类区块 B</div>
+                <div class="pv-minicards"><i></i><i></i><i></i><i></i></div>
+                <EffectSlot name="cardgrid" label="网站模拟卡片网格" />
+                <div class="pv-blocklabel">📱 APP · 🎬 影视 · 📰 文章 区块</div>
+                <EffectSlot name="appinline" label="APP 区块之间" />
+                <EffectSlot name="appgrid" label="分类模拟卡片网格" />
+              </div>
+            </div>
+            <EffectSlot name="footer" label="页脚上方" />
+          </div>
+          <div v-else-if="groupOfPos(adEffectAd.position) === 'detail'" class="pv-page pv-detail">
+            <div class="pv-topbar"><span class="pv-logo">N</span><span class="pv-search">🔍 搜索本站…</span><span class="pv-btn">本站</span></div>
+            <div class="pv-body pv-body3">
+              <div class="pv-side"><EffectSlot name="detailL" label="左侧竖幅" /></div>
+              <div class="pv-main">
+                <div class="pv-blocklabel">📄 标题 / 详情正文</div>
+                <div class="pv-paraline"></div><div class="pv-paraline"></div><div class="pv-paraline short"></div>
+                <EffectSlot name="detail" label="通栏(同分类推荐上方)" />
+                <div class="pv-blocklabel">🔗 同分类推荐</div>
+                <div class="pv-minicards"><i></i><i></i><i></i></div>
+              </div>
+              <div class="pv-side"><EffectSlot name="detailR" label="右侧竖幅" /></div>
+            </div>
+          </div>
+          <div v-else class="pv-page pv-category">
+            <div class="pv-topbar"><span class="pv-logo">N</span><span class="pv-search">🔍 搜索本站…</span><span class="pv-btn">本站</span></div>
+            <div class="pv-body pv-body3">
+              <div class="pv-side"><EffectSlot name="categoryL" label="左侧竖幅" /></div>
+              <div class="pv-main">
+                <div class="pv-blocklabel">📁 分类信息 + 胶囊 + 搜索</div>
+                <EffectSlot name="cardgrid" label="网站模拟卡片网格" />
+                <EffectSlot name="appgrid" label="分类模拟卡片网格" />
+                <div class="pv-minicards"><i></i><i></i><i></i><i></i></div>
+              </div>
+              <div class="pv-side"><EffectSlot name="categoryR" label="右侧竖幅" /></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="ad-effect-foot">高亮框内为这条广告的投放位置与实际样式；预览不计入点击，最终以网站前台显示为准。</p>
     </div>
   </div>
 
@@ -6970,9 +7382,16 @@ defineExpose({ openAddSite });
       <h3>评论管理设置</h3>
       <div class="field">
         <label>评论开关</label>
-        <button type="button" class="btn" :class="{ primary: cmSettings.enabled }" @click="cmSettings.enabled = !cmSettings.enabled">
-          {{ cmSettings.enabled ? '✅ 已开启(点击关闭)' : '⛔ 已关闭(点击开启)' }}
-        </button>
+        <div class="cm-switch-row">
+          <button type="button" class="btn" :class="{ primary: cmSettings.enabled }" @click="cmSettings.enabled = !cmSettings.enabled">
+            {{ cmSettings.enabled ? '✅ 已开启(点击关闭)' : '⛔ 已关闭(点击开启)' }}
+          </button>
+          <button type="button" class="cm-switch" :class="{ on: cmSettings.hideModule }"
+            title="开启后前台所有页面都不显示评论区模块(含标题),已有评论数据保留"
+            @click="cmSettings.hideModule = !cmSettings.hideModule">
+            <span class="dot" />{{ cmSettings.hideModule ? '不显示评论模块:是' : '不显示评论模块:否' }}
+          </button>
+        </div>
       </div>
       <div class="field">
         <label>发布间隔(秒,0 表示不限制)</label>
@@ -7089,6 +7508,32 @@ defineExpose({ openAddSite });
         </footer>
       </div>
     </div>
+  </Teleport>
+
+  <!-- 日期日历:挂到 body,避免被面板 overflow:hidden 裁切 -->
+  <Teleport to="body">
+    <template v-if="datePickerOpen">
+      <div class="date-pop-mask" @click="datePickerOpen = false"></div>
+      <div class="date-pop" :style="{ top: datePickerPos.top + 'px', left: datePickerPos.left + 'px' }">
+        <div class="date-pop-head">
+          <button type="button" aria-label="上个月" @click="shiftLogMonth(-1)">‹</button>
+          <b>{{ datePickerMonth.getFullYear() }} 年 {{ datePickerMonth.getMonth() + 1 }} 月</b>
+          <button type="button" aria-label="下个月" @click="shiftLogMonth(1)">›</button>
+        </div>
+        <div class="date-pop-week"><span v-for="w in ['一','二','三','四','五','六','日']" :key="w">{{ w }}</span></div>
+        <div class="date-pop-grid">
+          <button v-for="c in datePickerCells" :key="c.key" type="button" class="date-pop-day"
+            :class="{ out: c.out, today: c.today, selected: c.selected, future: c.future, empty: c.empty }"
+            :disabled="c.future || (activeDates.size > 0 && c.empty)"
+            :title="c.empty ? '当天无操作记录' : `${c.date} · 点击查看当天记录`"
+            @click="pickLogDate(c.date)">{{ c.day }}</button>
+        </div>
+        <div class="date-pop-foot">
+          <button type="button" @click="pickLogDate(logToday)">今天</button>
+          <button type="button" @click="pickLogDate('')">清除</button>
+        </div>
+      </div>
+    </template>
   </Teleport>
 
   <!-- 自定义二次确认弹窗 -->
@@ -7508,15 +7953,72 @@ h3 { margin: 0; }
 /* 操作记录(服务端审计日志) */
 .log-head { flex-wrap: wrap; }
 .log-head-act { flex: none; margin-left: auto; display: flex; gap: 8px; }
+/* 各模块统一色调:图标徽章 / 统计卡 / 筛选胶囊共用同一组 tone */
+.log-pane.tone-blue { --tone: #3b82f6; --tone-soft: rgba(59, 130, 246, 0.12); }
+.log-pane .tone-blue { --tone: #3b82f6; --tone-soft: rgba(59, 130, 246, 0.12); }
+.log-pane .tone-amber { --tone: #d97706; --tone-soft: rgba(217, 119, 6, 0.14); }
+.log-pane .tone-rose { --tone: #e11d48; --tone-soft: rgba(225, 29, 72, 0.12); }
+.log-pane .tone-violet { --tone: #7c3aed; --tone-soft: rgba(124, 58, 237, 0.12); }
+.log-pane .tone-cyan { --tone: #0891b2; --tone-soft: rgba(8, 145, 178, 0.13); }
+.log-pane .tone-emerald { --tone: #059669; --tone-soft: rgba(5, 150, 105, 0.13); }
+.log-pane .tone-orange { --tone: #ea580c; --tone-soft: rgba(234, 88, 12, 0.13); }
+.log-pane .tone-sky { --tone: #0284c7; --tone-soft: rgba(2, 132, 199, 0.13); }
+.log-pane .tone-indigo { --tone: #4f46e5; --tone-soft: rgba(79, 70, 229, 0.13); }
+.log-pane .tone-teal { --tone: #0d9488; --tone-soft: rgba(13, 148, 136, 0.13); }
+.log-pane .tone-pink { --tone: #db2777; --tone-soft: rgba(219, 39, 119, 0.13); }
+.log-pane .tone-slate { --tone: #64748b; --tone-soft: rgba(100, 116, 139, 0.13); }
 .log-sum { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
 .log-stat {
-  display: flex; flex-direction: column; gap: 2px; min-width: 0;
-  padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px;
-  background: var(--bg-soft);
+  display: flex; align-items: center; gap: 10px; min-width: 0;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 13px;
+  background: linear-gradient(135deg, var(--tone-soft, var(--accent-soft)), transparent 72%), var(--panel-solid);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
 }
-.log-stat b { font-size: 18px; line-height: 1.2; }
-.log-stat span { font-size: 11.5px; color: var(--text-soft); }
+.log-stat-ico {
+  flex: none; display: grid; place-items: center; width: 34px; height: 34px;
+  border-radius: 10px; background: var(--tone-soft, var(--accent-soft)); font-size: 16px;
+}
+.log-stat-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.log-stat b { font-size: 19px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.log-stat span:not(.log-stat-ico) { font-size: 11.5px; color: var(--text-soft); }
 .log-stat.wide b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 按天统计:近 7 天柱状图,点某天切换日期筛选 */
+.log-daily {
+  margin-bottom: 12px; padding: 9px 12px 8px;
+  border: 1px solid var(--border); border-radius: 13px;
+  background: var(--panel-solid); box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+.log-daily-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.log-daily-head b { font-size: 12.5px; }
+.log-daily-head > span { font-size: 11px; color: var(--text-soft); }
+.log-daily-hint, .log-daily-loading { margin-left: auto; }
+.log-daily-loading { color: var(--accent) !important; }
+.log-daily-bars { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.log-daily-day {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  min-width: 0; padding: 3px 2px 4px;
+  border: 1px solid transparent; border-radius: 8px; background: transparent;
+  color: var(--text-soft); cursor: pointer; transition: all 0.15s;
+}
+.log-daily-day:hover:not(:disabled) { background: var(--bg-soft); border-color: var(--border); }
+.log-daily-day.active { background: var(--accent-soft); border-color: var(--accent); }
+.log-daily-day:disabled { opacity: 0.38; cursor: not-allowed; }
+.log-daily-day:disabled:hover { background: transparent; border-color: transparent; }
+.log-daily-day.zero .log-daily-bar { background: var(--border); }
+.log-daily-bar-wrap { width: 100%; height: 40px; display: flex; align-items: flex-end; justify-content: center; }
+.log-daily-bar {
+  display: block; width: 62%; max-width: 26px; min-height: 4px;
+  border-radius: 5px 5px 2px 2px;
+  background: linear-gradient(180deg, #60a5fa, #3b82f6);
+  transition: height 0.25s ease;
+}
+.log-daily-day.active .log-daily-bar { background: linear-gradient(180deg, #818cf8, #4f46e5); }
+.log-daily-num {
+  font-style: normal; font-size: 11px; font-weight: 600; color: var(--text);
+  line-height: 1.2; font-variant-numeric: tabular-nums;
+}
+.log-daily-date { font-size: 10px; color: var(--text-soft); white-space: nowrap; }
+.log-daily-day.today .log-daily-date { color: var(--accent); font-weight: 600; }
 /* 统计与筛选整块固定,只有下方日志列表滚动 */
 .log-fixed { flex: none; }
 .log-scroll { flex: 1; min-height: 0; }
@@ -7536,20 +8038,93 @@ h3 { margin: 0; }
   border: 1px solid var(--border); background: var(--panel-solid);
   color: var(--text-soft); font-size: 12px; cursor: pointer; transition: all 0.15s;
 }
-.log-chip:hover { color: var(--text); border-color: var(--accent); }
-.log-chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.log-chip > span { color: var(--tone, var(--text-soft)); font-size: 13px; }
+.log-chip:hover { color: var(--text); border-color: var(--tone, var(--accent)); background: var(--tone-soft, transparent); }
+.log-chip.active { background: var(--tone, var(--accent)); border-color: var(--tone, var(--accent)); color: #fff; }
+.log-chip.active > span { color: #fff; }
 .log-chip em {
   font-style: normal; font-size: 10.5px; line-height: 1.5; padding: 0 5px; border-radius: 999px;
-  background: var(--bg-soft); color: var(--text-soft);
+  background: var(--bg-soft); color: var(--text-soft); font-variant-numeric: tabular-nums;
 }
 .log-chip.active em { background: rgba(255, 255, 255, 0.24); color: #fff; }
+.log-date-pick {
+  position: relative;
+  flex: none; display: inline-flex; align-items: center; gap: 4px;
+  height: 30px; padding: 0 5px;
+  border: 1px solid var(--border); border-radius: 9px; background: var(--panel-solid);
+}
+.log-date-trigger {
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--bg-soft);
+  color: var(--text-soft); font-size: 11px; line-height: 1; cursor: pointer;
+}
+.log-date-trigger:hover, .log-date-trigger.active {
+  color: var(--accent); border-color: var(--accent); background: var(--accent-soft);
+}
+.log-date-value { max-width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.log-date-caret { font-size: 9px; opacity: 0.7; }
+.log-date-today, .log-date-clear {
+  height: 20px; padding: 0 6px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--bg-soft); color: var(--text-soft);
+  font-size: 11px; line-height: 1; cursor: pointer;
+}
+.log-date-today.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.log-date-clear { width: 20px; padding: 0; font-size: 14px; }
+.log-date-today:hover, .log-date-clear:hover { color: var(--accent); border-color: var(--accent); }
+/* 自定义日历弹层:不依赖浏览器原生 date picker */
+.date-pop-mask { position: fixed; inset: 0; z-index: 140; }
+.date-pop {
+  position: fixed; z-index: 150;
+  width: 232px; padding: 10px; box-sizing: border-box;
+  border: 1px solid var(--border); border-radius: 12px;
+  background: var(--panel-solid); box-shadow: 0 14px 34px rgba(15, 23, 42, 0.18);
+}
+.date-pop-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.date-pop-head b { font-size: 12px; color: var(--text); }
+.date-pop-head button {
+  width: 22px; height: 22px; flex: none; padding: 0; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--bg-soft); color: var(--text-soft);
+  font-size: 14px; line-height: 1; cursor: pointer;
+}
+.date-pop-head button:hover { color: var(--accent); border-color: var(--accent); }
+/* 固定列宽/行高:禁止被全局 button 样式撑开,保证 42 格严格 7 列 6 行 */
+.date-pop-week, .date-pop-grid {
+  display: grid; grid-template-columns: repeat(7, 28px); grid-auto-rows: 26px;
+  justify-content: space-between; gap: 0;
+}
+.date-pop-week span {
+  display: flex; align-items: center; justify-content: center;
+  font-size: 10px; color: var(--text-soft);
+}
+.date-pop-day {
+  display: flex; align-items: center; justify-content: center;
+  width: 28px; height: 26px; margin: 0; padding: 0; box-sizing: border-box;
+  border: 0; border-radius: 6px; background: transparent;
+  color: var(--text); font-size: 11px; line-height: 1; cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.date-pop-day:hover:not(:disabled) { background: var(--bg-soft); }
+.date-pop-day.out { color: var(--text-soft); opacity: 0.62; }
+.date-pop-day.today { color: var(--accent); font-weight: 700; }
+.date-pop-day.selected { background: var(--accent); color: #fff; font-weight: 700; }
+.date-pop-day.future, .date-pop-day.empty:disabled { opacity: 0.25; cursor: not-allowed; }
+.date-pop-foot { display: flex; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.date-pop-foot button {
+  flex: 1; height: 25px; min-width: 0; padding: 0; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--bg-soft); color: var(--text-soft); font-size: 11px; cursor: pointer;
+}
+.date-pop-foot button:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .log-search {
   flex: none; margin-left: auto; width: 220px; height: 30px; padding: 0 10px;
   border: 1px solid var(--border); border-radius: 9px;
   background: var(--panel-solid); color: var(--text); font-size: 12.5px;
 }
 .log-search:focus { outline: none; border-color: var(--accent); }
-.log-ico { flex: none; font-size: 15px; }
+.log-ico {
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px;
+  border-radius: 9px; font-size: 14px; line-height: 1;
+  background: var(--tone-soft, var(--bg-soft)); border: 1px solid var(--border);
+}
 .log-row { align-items: flex-start; flex-wrap: wrap; }
 .log-row .meta { min-width: 0; flex-wrap: wrap; row-gap: 2px; }
 .log-row .meta b { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; white-space: normal; overflow: visible; }
@@ -7577,7 +8152,7 @@ h3 { margin: 0; }
 .log-diff-more { font-size: 11px; color: var(--text-soft); }
 /* 展开后的详细操作内容 */
 .log-detail {
-  flex: 1 0 100%; margin: 6px 0 2px 25px;
+  flex: 1 0 100%; margin: 6px 0 2px 34px;
   padding: 9px 11px; border-radius: 10px;
   border: 1px dashed var(--border); background: var(--bg-soft);
   display: flex; flex-direction: column; gap: 5px;
@@ -8170,17 +8745,25 @@ h3 { margin: 0; }
   .imp-head-act { margin-left: 0; }
   /* 小屏:统计四列紧凑、筛选胶囊单行横滑、搜索独占一行,给日志列表留高度 */
   .log-sum { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
-  .log-stat { padding: 6px 8px; border-radius: 10px; }
+  .log-stat { padding: 6px 8px; border-radius: 10px; gap: 6px; }
+  .log-stat-ico { width: 26px; height: 26px; border-radius: 8px; font-size: 13px; }
   .log-stat b { font-size: 15px; }
-  .log-stat span { font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .log-stat span:not(.log-stat-ico) { font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .log-stat.wide b { font-size: 12px; }
   .log-head-act { margin-left: 0; width: 100%; justify-content: flex-end; }
+  .log-daily { padding: 7px 8px; margin-bottom: 8px; }
+  .log-daily-bars { gap: 3px; }
+  .log-daily-bar-wrap { height: 32px; }
+  .log-daily-head > span { font-size: 10px; }
+  .log-daily-num, .log-daily-date { font-size: 9.5px; }
   .log-toolbar { gap: 6px; margin-bottom: 8px; }
   .log-chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 3px; scrollbar-width: none; }
   .log-chips::-webkit-scrollbar { display: none; }
   .log-chip { flex: none; height: 26px; padding: 0 9px; font-size: 11.5px; }
   .log-tools { flex-wrap: wrap; }
-  .log-search { width: 100%; }
+  .log-date-pick { height: 28px; }
+  .log-date-value { max-width: 72px; }
+  .log-search { width: 100%; margin-left: 0; }
   /* 变更明细:窄屏去掉左缩进,旧值/新值允许换行 */
   .log-detail { margin-left: 0; padding: 8px 9px; }
   .log-detail-line > span { width: 40px; }
@@ -8189,9 +8772,80 @@ h3 { margin: 0; }
   .log-change { gap: 4px; }
 }
 
-/* 广告管理 */
+/* 上线/停用开关通用高亮(APP 等未单独限定的行,与影视模块一致) */
+.toggle-on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.toggle-off { color: var(--text-soft); }
+
+/* 网站列表上线/停用开关 */
+.site-toggle { flex: none; min-width: 62px; }
+.site-toggle.toggle-on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.site-toggle.toggle-off { color: var(--text-soft); }
+.site-off-tag {
+  flex: none; font-size: 10.5px; padding: 1px 6px; border-radius: 5px;
+  color: var(--text-soft); background: var(--bg-soft); border: 1px solid var(--border);
+}
+
+/* 广告管理:列表行两行式布局(标题 + 元信息),类型徽章 + 效果按钮 */
+.ad-row { gap: 10px; align-items: center; }
+.ad-type-badge {
+  flex: none; width: 34px; height: 34px; border-radius: 10px;
+  display: inline-flex; align-items: center; justify-content: center; font-size: 17px;
+  border: 1px solid var(--border);
+  background: var(--tone-soft); color: var(--tone); border-color: var(--tone-soft);
+}
+.ad-type-badge.tone-blue, .ad-effect-chip.tone-blue { --tone: #3b82f6; --tone-soft: rgba(59, 130, 246, 0.13); }
+.ad-type-badge.tone-emerald, .ad-effect-chip.tone-emerald { --tone: #059669; --tone-soft: rgba(5, 150, 105, 0.13); }
+.ad-type-badge.tone-violet, .ad-effect-chip.tone-violet { --tone: #7c3aed; --tone-soft: rgba(124, 58, 237, 0.13); }
+.ad-type-badge.tone-amber, .ad-effect-chip.tone-amber { --tone: #d97706; --tone-soft: rgba(217, 119, 6, 0.14); }
+.ad-type-badge.tone-rose, .ad-effect-chip.tone-rose { --tone: #e11d48; --tone-soft: rgba(225, 29, 72, 0.13); }
+.ad-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ad-title-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.ad-title-row b { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ad-mini-id { flex: none; font-size: 10px; color: var(--text-soft); opacity: 0.65; font-variant-numeric: tabular-nums; }
+.ad-sub-row {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+  font-size: 11.5px; color: var(--text-soft); white-space: nowrap; overflow: hidden;
+}
+.ad-sub-row > span { flex: none; }
+.ad-pos {
+  max-width: 210px; overflow: hidden; text-overflow: ellipsis;
+  color: var(--accent); background: var(--accent-soft); border-radius: 5px; padding: 1px 6px;
+}
+.ad-sep { opacity: 0.45; }
+.ad-sub-row .ad-time { border-radius: 5px; padding: 1px 6px; }
+.ad-sub-row .ad-time-live { background: rgba(22, 163, 74, 0.1); }
+.ad-sub-row .ad-time-pending { background: rgba(37, 99, 235, 0.1); }
+.ad-sub-row .ad-time-expired { background: var(--bg-soft); }
+.ad-toggle { flex: none; min-width: 62px; }
+.ad-effect-btn { color: var(--accent); border-color: var(--accent-soft); }
+.ad-effect-btn:hover { background: var(--accent-soft); border-color: var(--accent); }
 .ad-row .toggle-on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .ad-row .toggle-off { color: var(--text-soft); }
+
+/* 广告效果弹层 */
+.ad-effect-modal {
+  display: flex; flex-direction: column; gap: 12px;
+  width: 100%; max-width: min(1140px, 94vw);
+  height: min(88vh, 820px); max-height: 88vh; overflow: hidden;
+}
+.ad-effect-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex: none; }
+.ad-effect-head h3 { margin: 0 0 3px; font-size: 15px; color: var(--text); }
+.ad-effect-head .hint { margin: 0; font-size: 11.5px; }
+.ad-effect-tags { display: flex; flex-wrap: wrap; gap: 6px; flex: none; }
+.ad-effect-chip {
+  font-size: 11.5px; padding: 3px 10px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--bg-soft); color: var(--text-soft);
+}
+.ad-effect-chip[class*="tone-"] { color: var(--tone); background: var(--tone-soft); border-color: var(--tone-soft); }
+.ad-effect-chip.chip-on { color: #059669; background: rgba(5, 150, 105, 0.12); border-color: rgba(5, 150, 105, 0.2); }
+.ad-effect-chip.chip-off { color: var(--text-soft); }
+/* 覆盖 .ad-preview-stage 的 overflow:hidden(定义更靠后),允许滚动查看被挡住的广告内容 */
+.ad-preview-stage.ad-effect-stage {
+  flex: 1; min-height: 0; overflow: auto;
+  justify-content: flex-start; align-items: flex-start;
+  scrollbar-gutter: stable;
+}
+.ad-effect-foot { flex: none; margin: 0; font-size: 11.5px; color: var(--text-soft); line-height: 1.5; }
 /* 投放时间段状态:投放中=绿,未开始=蓝,已过期=灰 */
 .ad-time-live { color: #16a34a; font-weight: 600; }
 .ad-time-pending { color: #2563eb; font-weight: 600; }
@@ -8504,6 +9158,7 @@ textarea.input.code {
   .cm-env-detail dt { width: auto; }
 }
 .cm-ops { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.cm-switch-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .cm-switches { display: flex; flex-wrap: wrap; gap: 8px; }
 .cm-switch {
   display: inline-flex; align-items: center; gap: 6px;

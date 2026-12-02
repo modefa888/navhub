@@ -191,6 +191,14 @@ export const api = {
   bookLike: (id) => request(`/api/books/${id}/like`, { method: 'POST' }),
   bookUnlike: (id) => request(`/api/books/${id}/like`, { method: 'DELETE' }),
 
+  // 自定义页面（拖拽区块拼装，按 slug 访问）
+  customPages: (all = false) => request(all ? '/api/custom-pages/all' : '/api/custom-pages'),
+  customPageBySlug: (slug) => request(`/api/custom-pages/by-slug/${encodeURIComponent(slug)}`),
+  createCustomPage: (body) => request('/api/custom-pages', { method: 'POST', body }),
+  updateCustomPage: (id, body) => request(`/api/custom-pages/${id}`, { method: 'PUT', body }),
+  deleteCustomPage: (id, silent = false) => request(`/api/custom-pages/${id}`, { method: 'DELETE', silent }),
+  reorderCustomPages: (items) => request('/api/custom-pages/reorder', { method: 'PUT', body: { items } }),
+
   // 公共评论区(网站、APP、影视、文章与图书详情页共用)
   captcha: () => request('/api/captcha'),
   verifyCaptcha: (id, code) => request('/api/captcha/verify', { method: 'POST', body: { id, code } }),
@@ -221,6 +229,7 @@ export const api = {
     );
     return request(`/api/oplogs?${qs}`);
   },
+  oplogsDaily: (days = 7) => request(`/api/oplogs/daily?days=${days}`),
   clearOplogs: () => request('/api/oplogs', { method: 'DELETE' }),
   markOplogReverted: (id) => request(`/api/oplogs/${id}/revert`, { method: 'PATCH' }),
   // WAP(移动端)数据统计

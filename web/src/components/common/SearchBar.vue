@@ -32,7 +32,7 @@ const results = computed(() => {
   const kw = kwLower.value;
   if (!kw) return [];
   const hits = [];
-  for (const s of store.sites) {
+  for (const s of store.visibleSites) {
     const name = (s.name || '').toLowerCase();
     const url = (s.url || '').toLowerCase();
     const desc = (s.description || '').toLowerCase();

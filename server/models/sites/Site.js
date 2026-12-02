@@ -11,6 +11,7 @@ const siteSchema = new mongoose.Schema(
     tags: { type: [String], default: [] }, // 标签,详情页展示并参与搜索,最多 8 个
     screenshot: { type: String, default: '', maxlength: 500 }, // 截图 URL,为空时详情页用截图服务自动生成
     needVerify: { type: Boolean, default: false }, // 该站有访问验证(如 Cloudflare):详情页显示「需自行查看」,跳过延迟检测与自动截图
+    enabled: { type: Boolean, default: true }, // 上线/停用:false 时前台不展示(后台仍可管理)
     category: { type: mongoose.Schema.Types.ObjectId, ref: 'Category', required: true, index: true },
     subcategory: { type: String, default: '', maxlength: 30 }, // 二级分类(自由文本,同一级分类下自定义)
     // 详情页模块顺序:后台拖拽保存,旧数据缺少时自动按默认顺序补齐

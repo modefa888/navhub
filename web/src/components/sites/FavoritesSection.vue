@@ -40,7 +40,7 @@ const hostOf = (url) => String(url || '').replace(/^https?:\/\//i, '').replace(/
 // 候选:未被收藏的站内网站,按关键词过滤
 const candidates = computed(() => {
   const kw = keyword.value.trim().toLowerCase();
-  const rest = store.sites.filter((s) => !store.favIds.includes(s._id));
+  const rest = store.visibleSites.filter((s) => !store.favIds.includes(s._id));
   if (!kw) return rest.slice(0, 8);
   return rest
     .filter(

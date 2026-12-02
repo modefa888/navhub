@@ -6,6 +6,7 @@ const props = defineProps({
   modelValue: { type: [String, Number], default: '' },
   options: { type: Array, default: () => [] }, // [{ value, label }]
   placeholder: { type: String, default: '请选择' },
+  zIndex: { type: Number, default: 150 }, // 在高层级弹窗内使用时调高面板层级
 });
 const emit = defineEmits(['update:modelValue']);
 
@@ -82,7 +83,7 @@ onBeforeUnmount(() => {
     </button>
     <Teleport to="body">
       <transition name="sm-pop">
-        <div v-if="open" ref="panelEl" class="sm-panel" :class="{ up: upward }" :style="panelStyle">
+        <div v-if="open" ref="panelEl" class="sm-panel" :class="{ up: upward }" :style="{ ...panelStyle, zIndex }">
           <button v-for="o in options" :key="o.value" type="button" class="sm-opt"
             :class="{ active: o.value === modelValue, 'sm-sub': o.sub }" @click="choose(o)">
             <span class="sm-opt-label">

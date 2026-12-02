@@ -5,6 +5,7 @@ const commentSettingsSchema = new mongoose.Schema(
   {
     key: { type: String, required: true, unique: true, default: 'default' },
     enabled: { type: Boolean, default: true },        // 评论总开关
+    hideModule: { type: Boolean, default: false },    // 前台完全隐藏评论区模块(含标题),与 enabled 独立
     interval: { type: Number, default: 0, min: 0, max: 3600 }, // 同一访客发布间隔(秒),0 不限制
     keywords: { type: [String], default: [] },        // 屏蔽关键词,命中则拒绝发布
     requireEmail: { type: Boolean, default: false },  // 是否必须填写邮箱

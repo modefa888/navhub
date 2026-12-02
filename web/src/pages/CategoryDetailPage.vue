@@ -20,7 +20,7 @@ const props = defineProps({
 });
 
 const TYPE_META = {
-  site: { label: '网站', emoji: '🌐', list: () => store.sites, cats: () => store.categories, subs: () => store.subcats },
+  site: { label: '网站', emoji: '🌐', list: () => store.visibleSites, cats: () => store.categories, subs: () => store.subcats },
   app: { label: 'APP 推荐', emoji: '📱', list: () => store.apps, cats: () => store.appCategories, subs: () => store.appSubcats },
   media: { label: '影视分享', emoji: '🎬', list: () => store.medias, cats: () => store.mediaCategories, subs: () => store.mediaSubcats },
   article: { label: '文章', emoji: '📰', list: () => store.articles, cats: () => store.articleCategories, subs: () => store.articleSubcats },

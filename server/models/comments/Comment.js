@@ -1,10 +1,10 @@
 import mongoose from 'mongoose';
-import { CATEGORY_TYPES } from '../../utils/categoryTypes.js';
+import { COMMENT_TARGET_TYPES } from '../../utils/categoryTypes.js';
 
-// 公共评论区:网站(site)、APP(app)和影视分享(media)共用,通过 targetType + targetId 关联目标
+// 公共评论区:五类内容与自定义页面共用,通过 targetType + targetId 关联目标
 const commentSchema = new mongoose.Schema(
   {
-    targetType: { type: String, required: true, enum: [...CATEGORY_TYPES], index: true },
+    targetType: { type: String, required: true, enum: [...COMMENT_TARGET_TYPES], index: true },
     targetId: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
     author: { type: String, required: true, trim: true, maxlength: 24, default: '匿名访客' },
     email: { type: String, default: '', trim: true, maxlength: 120 },

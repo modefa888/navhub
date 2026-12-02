@@ -18,6 +18,7 @@ export async function getCommentSettings() {
   }
   return {
     enabled: doc.enabled !== false,
+    hideModule: doc.hideModule === true,
     interval: clampInt(doc.interval, 0, 3600),
     keywords: Array.isArray(doc.keywords) ? doc.keywords : [],
     requireEmail: doc.requireEmail === true,
@@ -79,6 +80,7 @@ router.put('/', requireAuth, async (req, res) => {
       $set: {
         key: 'default',
         enabled: b.enabled !== false,
+        hideModule: b.hideModule === true,
         interval: clampInt(b.interval, 0, 3600),
         keywords: Array.isArray(b.keywords)
           ? [...new Set(b.keywords.map((k) => String(k).trim().slice(0, 30)).filter(Boolean))].slice(0, 300)

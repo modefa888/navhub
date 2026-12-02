@@ -88,6 +88,7 @@ router.get('/top', async (req, res) => {  const limit = Math.min(parseInt(req.qu
   const cached = cacheGet(cacheKey);
   if (cached) return res.json(cached);
   const sites = await Site.aggregate([
+    { $match: { enabled: { $ne: false } } }, // 停用的站点不进入热门推荐
     { $addFields: {
       heat: {
         $add: [
@@ -193,7 +194,7 @@ router.delete('/:id/like', async (req, res) => {
 
 // 新建网站
 router.post('/', requireAuth, async (req, res) => {
-  const { name, url, description, details, icon, tags, screenshot, needVerify, categoryId, subcategory, sectionOrder, hiddenSections, useGlobalSections } = req.body || {};
+  const { name, url, description, details, icon, tags, screenshot, needVerify, enabled, categoryId, subcategory, sectionOrder, hiddenSections, useGlobalSections } = req.body || {};
   if (!name?.trim() || !url?.trim() || !categoryId) {
     return res.status(400).json({ message: '名称、链接和分类为必填项' });
   }
@@ -208,6 +209,7 @@ router.post('/', requireAuth, async (req, res) => {
     tags: cleanTags(tags),
     screenshot: screenshot?.trim() || '',
     needVerify: needVerify === true,
+    enabled: enabled !== false,
     category: categoryId,
     subcategory: String(subcategory || '').replace(/\s+/g, ' ').trim().slice(0, 30),
     sectionOrder: cleanSectionOrder(sectionOrder),
@@ -231,7 +233,7 @@ router.put('/reorder', requireAuth, async (req, res) => {
 
 // 更新网站
 router.put('/:id', requireAuth, async (req, res) => {
-  const { name, url, description, details, icon, tags, screenshot, needVerify, categoryId, subcategory, sectionOrder, hiddenSections, useGlobalSections } = req.body || {};
+  const { name, url, description, details, icon, tags, screenshot, needVerify, enabled, categoryId, subcategory, sectionOrder, hiddenSections, useGlobalSections } = req.body || {};
   const site = await Site.findByIdAndUpdate(
     req.params.id,
     {
@@ -243,6 +245,7 @@ router.put('/:id', requireAuth, async (req, res) => {
       ...(tags !== undefined && { tags: cleanTags(tags) }),
       ...(screenshot !== undefined && { screenshot: String(screenshot).trim().slice(0, 500) }),
       ...(needVerify !== undefined && { needVerify: needVerify === true }),
+      ...(enabled !== undefined && { enabled: enabled === true }),
       ...(categoryId && { category: categoryId }),
       ...(subcategory !== undefined && {
         subcategory: String(subcategory || '').replace(/\s+/g, ' ').trim().slice(0, 30),

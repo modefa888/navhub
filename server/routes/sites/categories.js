@@ -15,7 +15,10 @@ router.get('/', async (_req, res) => {
   if (cached) return res.json(cached);
   const [categories, counts] = await Promise.all([
     Category.find().sort({ order: 1, createdAt: 1 }).lean(),
-    Site.aggregate([{ $group: { _id: '$category', count: { $sum: 1 } } }]),
+    Site.aggregate([
+      { $match: { enabled: { $ne: false } } }, // 分类计数不含停用站
+      { $group: { _id: '$category', count: { $sum: 1 } } },
+    ]),
   ]);
   const countMap = Object.fromEntries(counts.map((c) => [String(c._id), c.count]));
   const result = categories.map((c) => ({ ...c, siteCount: countMap[String(c._id)] || 0 }));

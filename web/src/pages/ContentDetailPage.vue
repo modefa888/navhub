@@ -4,7 +4,7 @@ import { store, navigate, showToast, isLiked, toggleLikeLocal } from '../store.j
 import { api } from '../api.js';
 import { tagColor } from '../utils/tagcolor.js';
 import { categoryPath } from '../utils/categoryRoute.js';
-import { netdiskMeta, netdiskCopyText } from '../utils/netdisk.js';
+import NetdiskLinks from '../components/common/NetdiskLinks.vue';
 import { marked } from 'marked';
 import MediaPlayer from '../components/media/MediaPlayer.vue';
 import CommentSection from '../components/comments/CommentSection.vue';
@@ -170,19 +170,6 @@ async function trackClick() {
 async function openLink(link) {
   window.open(link.url, '_blank', 'noopener,noreferrer');
   await trackClick();
-}
-
-function openNetdisk(link) {
-  if (!link?.url) return;
-  window.open(link.url, '_blank', 'noopener,noreferrer');
-  trackClick();
-}
-
-async function copyNetdisk(link) {
-  if (!link?.url) return;
-  const ok = await writeClipboard(netdiskCopyText(link));
-  showToast(ok ? (link.code ? '链接和提取码已复制' : '链接已复制') : `请手动复制: ${netdiskCopyText(link)}`);
-  trackClick();
 }
 
 async function doLike() {
@@ -376,25 +363,10 @@ watch(() => props.item._id, () => {
           </div>
         </section>
 
-        <!-- 网盘资源：仅图书启用，按服务商显示图标与提取码 -->
+        <!-- 网盘资源：仅图书启用，卡片展示复用公共组件 -->
         <section v-if="cfg.netdisk && section === 'netdisk' && netdiskLinks.length" class="netdisk-block">
           <h2 class="sec-title">📦 网盘资源 <span class="netdisk-count">{{ netdiskLinks.length }} 个网盘</span></h2>
-          <div class="netdisk-list">
-            <div v-for="(l, i) in netdiskLinks" :key="i" class="netdisk-row"
-              :style="{ '--dk-c1': netdiskMeta(l).c1, '--dk-c2': netdiskMeta(l).c2 }">
-              <button class="netdisk-open" @click="openNetdisk(l)">
-                <span class="dk-icon">{{ netdiskMeta(l).icon }}</span>
-                <span class="dk-body">
-                  <b>{{ l.label || netdiskMeta(l).name }}</b>
-                  <small>{{ netdiskMeta(l).name }} · 点击打开</small>
-                </span>
-                <span v-if="l.code" class="dk-code">提取码 {{ l.code }}</span>
-                <span class="dk-go">↗</span>
-              </button>
-              <button class="dk-copy" :title="l.code ? '复制网盘链接和提取码' : '复制网盘链接'"
-                @click="copyNetdisk(l)">📋 复制</button>
-            </div>
-          </div>
+          <NetdiskLinks :links="netdiskLinks" :on-action="trackClick" />
         </section>
 
         <!-- 参考链接 -->
@@ -552,58 +524,13 @@ watch(() => props.item._id, () => {
 .link-host { font-size: 11.5px; color: var(--text-soft); margin-left: auto; }
 .link-go { color: var(--accent); font-size: 14px; }
 
-/* 网盘资源：一行一个卡片，图标与配色跟随网盘类型，地址默认隐藏 */
+/* 网盘资源外层卡片；行内卡片样式在 common/NetdiskLinks.vue */
 .netdisk-block {
   padding: 18px; margin-bottom: 18px; border-radius: 16px;
   border: 1px solid var(--border);
   background: linear-gradient(135deg, color-mix(in srgb, #f59e0b 7%, var(--card)), var(--card));
 }
 .netdisk-count { font-size: 11.5px; font-weight: 400; color: var(--text-soft); margin-left: 6px; }
-.netdisk-list { display: flex; flex-direction: column; gap: 10px; }
-.netdisk-row {
-  display: flex; align-items: stretch; gap: 8px; padding: 8px; border-radius: 16px;
-  border: 1px solid color-mix(in srgb, var(--dk-c1) 26%, var(--border));
-  background: linear-gradient(135deg, color-mix(in srgb, var(--dk-c1) 7%, var(--panel-solid)), var(--panel-solid));
-  transition: transform 0.18s, border-color 0.18s, box-shadow 0.18s;
-}
-.netdisk-row:hover {
-  transform: translateY(-2px); border-color: var(--dk-c1);
-  box-shadow: 0 10px 24px color-mix(in srgb, var(--dk-c1) 16%, transparent);
-}
-.netdisk-open {
-  flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 6px 8px;
-  border: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer;
-}
-.dk-icon {
-  flex: none; width: 46px; height: 46px; border-radius: 13px; display: flex;
-  align-items: center; justify-content: center; color: #fff; font-size: 16px; font-weight: 800;
-  letter-spacing: -0.4px; background: linear-gradient(135deg, var(--dk-c1), var(--dk-c2));
-  box-shadow: 0 8px 18px color-mix(in srgb, var(--dk-c1) 30%, transparent);
-}
-.dk-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.dk-body b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dk-body small { font-size: 11px; color: var(--text-soft); }
-.dk-code {
-  flex: none; padding: 5px 9px; border-radius: 9px; white-space: nowrap; font-size: 11px; font-weight: 600;
-  color: var(--dk-c2); border: 1px dashed var(--dk-c1);
-  background: color-mix(in srgb, var(--dk-c1) 12%, transparent);
-}
-.dk-go {
-  flex: none; width: 28px; height: 28px; border-radius: 8px; display: flex;
-  align-items: center; justify-content: center; font-size: 14px;
-  color: var(--text-soft); background: var(--bg-soft);
-  transition: background 0.18s, color 0.18s, transform 0.18s;
-}
-.netdisk-row:hover .dk-go { background: var(--dk-c1); color: #fff; transform: translate(2px, -2px); }
-.dk-copy {
-  flex: none; align-self: stretch; min-width: 78px; display: flex; align-items: center;
-  justify-content: center; gap: 5px; padding: 0 12px; border: 0; border-radius: 12px;
-  color: #fff; font-size: 12px; font-weight: 600; cursor: pointer;
-  background: linear-gradient(135deg, var(--dk-c1), var(--dk-c2));
-  box-shadow: 0 6px 16px color-mix(in srgb, var(--dk-c1) 24%, transparent);
-  transition: filter 0.18s, transform 0.18s;
-}
-.dk-copy:hover { filter: brightness(1.08); transform: translateY(-1px); }
 
 .stats {
   display: grid; gap: 10px; margin: 16px 0 20px;
@@ -657,8 +584,5 @@ watch(() => props.item._id, () => {
   .detail-wrap { padding: 12px 12px 4px; }
   .hero { padding: 14px; gap: 12px; }
   .hero-info h1 { font-size: 18px; }
-  .netdisk-row { flex-wrap: wrap; }
-  .netdisk-open { flex-basis: 100%; }
-  .dk-copy { width: 100%; min-height: 36px; }
 }
 </style>

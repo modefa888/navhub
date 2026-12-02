@@ -23,7 +23,7 @@ const hasCardSection = computed(() =>
 function catHasMatch(catId) {
   const kw = store.keyword.trim().toLowerCase();
   if (!kw) return true;
-  return store.sites.some((s) => {
+  return store.visibleSites.some((s) => {
     if ((s.category?._id || s.category) !== catId) return false;
     return (
       s.name.toLowerCase().includes(kw) ||
