@@ -1,5 +1,5 @@
-// 分类详情页路由:四类共用同一套 /category/<type>/<一级分类>[?sub=<二级分类>]
-export const CATEGORY_TYPES = ['site', 'app', 'media', 'article'];
+// 分类详情页路由:五类共用同一套 /category/<type>/<一级分类>[?sub=<二级分类>]
+export const CATEGORY_TYPES = ['site', 'app', 'media', 'article', 'book'];
 
 export function categoryPath(type, name, sub = '') {
   const base = `/category/${type}/${encodeURIComponent(String(name || '').trim())}`;
@@ -7,7 +7,7 @@ export function categoryPath(type, name, sub = '') {
 }
 
 export function parseCategoryRoute(route) {
-  const m = String(route || '').match(/^\/category\/(site|app|media|article)\/([^/?]+)(?:\?([^]*))?$/);
+  const m = String(route || '').match(/^\/category\/(site|app|media|article|book)\/([^/?]+)(?:\?([^]*))?$/);
   if (!m) return null;
   try {
     const name = decodeURIComponent(m[2]);

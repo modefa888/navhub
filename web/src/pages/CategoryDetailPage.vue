@@ -7,6 +7,7 @@ import AdCard from '../components/ads/AdCard.vue';
 import AdAppCard from '../components/ads/AdAppCard.vue';
 import AdMediaCard from '../components/ads/AdMediaCard.vue';
 import AdArticleCard from '../components/ads/AdArticleCard.vue';
+import AdBookCard from '../components/ads/AdBookCard.vue';
 import { isAdVisible } from '../composables/useAdClose.js';
 import { slotOf } from '../utils/adSlot.js';
 import { cardAdOnPage } from '../utils/cardAdScope.js';
@@ -14,6 +15,7 @@ import SiteCard from '../components/sites/SiteCard.vue';
 import AppCard from '../components/apps/AppCard.vue';
 import MediaCard from '../components/media/MediaCard.vue';
 import ArticleCard from '../components/articles/ArticleCard.vue';
+import BookCard from '../components/books/BookCard.vue';
 
 const props = defineProps({
   type: { type: String, required: true },
@@ -26,6 +28,7 @@ const TYPE_META = {
   app: { label: 'APP 推荐', emoji: '📱', list: () => store.apps, cats: () => store.appCategories, subs: () => store.appSubcats },
   media: { label: '影视分享', emoji: '🎬', list: () => store.medias, cats: () => store.mediaCategories, subs: () => store.mediaSubcats },
   article: { label: '文章', emoji: '📰', list: () => store.articles, cats: () => store.articleCategories, subs: () => store.articleSubcats },
+  book: { label: '图书', emoji: '📚', list: () => store.books, cats: () => store.bookCategories, subs: () => store.bookSubcats },
 };
 const meta = computed(() => TYPE_META[props.type] || TYPE_META.site);
 const category = computed(() =>
@@ -145,11 +148,13 @@ const cardItems = computed(() => {
         <AdCard v-if="it.kind === 'ad' && type === 'site'" :ad="it.data" />
         <AdAppCard v-else-if="it.kind === 'ad' && type === 'app'" :ad="it.data" />
         <AdMediaCard v-else-if="it.kind === 'ad' && type === 'media'" :ad="it.data" />
+        <AdBookCard v-else-if="it.kind === 'ad' && type === 'book'" :ad="it.data" />
         <AdArticleCard v-else-if="it.kind === 'ad'" :ad="it.data" />
         <SiteCard v-else-if="type === 'site'" :site="it.data" />
         <AppCard v-else-if="type === 'app'" :app="it.data" />
         <MediaCard v-else-if="type === 'media'" :media="it.data" />
-        <ArticleCard v-else :article="it.data" />
+        <ArticleCard v-else-if="type === 'article'" :article="it.data" />
+        <BookCard v-else :book="it.data" />
       </template>
     </div>
     <div v-else class="empty">
@@ -217,7 +222,7 @@ const cardItems = computed(() => {
 /* 四类卡片网格与首页对应区块完全一致 */
 .card-grid { display: grid; gap: 14px; }
 .grid-site { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
-.grid-app, .grid-media, .grid-article { grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); }
+.grid-app, .grid-media, .grid-article, .grid-book { grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); }
 .empty {
   padding: 70px 20px; text-align: center; border: 1px dashed var(--border);
   border-radius: 18px; background: var(--card);

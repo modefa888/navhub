@@ -65,7 +65,7 @@ router.post('/', requireAuth, async (req, res) => {
     rating: Number(rating) || 0,
     width: Math.max(0, Math.min(2000, Number(width) || 0)),
     height: Math.max(0, Math.min(2000, Number(height) || 0)),
-    cardStyle: ['site', 'app', 'media', 'article'].includes(cardStyle) ? cardStyle : 'auto',
+    cardStyle: ['site', 'app', 'media', 'article', 'book'].includes(cardStyle) ? cardStyle : 'auto',
     imageOnly: imageOnly === true,
     order: max + 1,
   });
@@ -115,7 +115,7 @@ router.put('/:id', requireAuth, async (req, res) => {
       ...(rating !== undefined && { rating: Number(rating) || 0 }),
       ...(width !== undefined && { width: Math.max(0, Math.min(2000, Number(width) || 0)) }),
       ...(height !== undefined && { height: Math.max(0, Math.min(2000, Number(height) || 0)) }),
-      ...(cardStyle !== undefined && { cardStyle: ['site', 'app', 'media', 'article'].includes(cardStyle) ? cardStyle : 'auto' }),
+      ...(cardStyle !== undefined && { cardStyle: ['site', 'app', 'media', 'article', 'book'].includes(cardStyle) ? cardStyle : 'auto' }),
       ...(imageOnly !== undefined && { imageOnly }),
     },
     { new: true, runValidators: true }

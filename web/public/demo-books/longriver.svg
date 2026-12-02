@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="840" viewBox="0 0 600 840">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0f766e"/><stop offset="1" stop-color="#84cc16"/></linearGradient></defs>
+<rect width="600" height="840" fill="url(#g)"/><rect x="26" y="26" width="548" height="788" rx="14" fill="none" stroke="#fff" stroke-opacity=".32" stroke-width="3"/>
+<circle cx="440" cy="240" r="150" fill="#fff" opacity=".12"/><circle cx="130" cy="640" r="190" fill="#fff" opacity=".08"/>
+<text x="52" y="180" font-size="130" fill="#fff" opacity=".92">🌊</text>
+<text x="52" y="660" font-size="58" font-weight="700" fill="#fff">长河无声</text>
+<text x="52" y="722" font-size="26" fill="#fff" opacity=".82">沈川 · 江城文艺出版社</text>
+<text x="52" y="770" font-size="19" fill="#fff" opacity=".6">NavHub · 图书</text></svg>

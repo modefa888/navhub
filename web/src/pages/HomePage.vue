@@ -11,11 +11,12 @@ import CategorySection from '../components/sites/CategorySection.vue';
 import AppSection from '../components/apps/AppSection.vue';
 import MediaSection from '../components/media/MediaSection.vue';
 import ArticleSection from '../components/articles/ArticleSection.vue';
+import BookSection from '../components/books/BookSection.vue';
 
-// APP/影视/文章卡片区块前只放一个独立广告位(appinline 里的 image/text/html),
+// APP/影视/文章/图书卡片区块前只放一个独立广告位(appinline 里的 image/text/html),
 // 避免在每个分类区块里重复渲染同一条广告。
 const hasCardSection = computed(() =>
-  homeSections.value.some((s) => s.type === 'appcat' || s.type === 'mediacat' || s.type === 'articlecat')
+  homeSections.value.some((s) => s.type === 'appcat' || s.type === 'mediacat' || s.type === 'articlecat' || s.type === 'bookcat')
 );
 
 // 搜索时该分类是否还有匹配网站(用于决定「分类之间」广告位是否显示,避免广告悬空)
@@ -73,6 +74,7 @@ onBeforeUnmount(() => sectionObserver?.disconnect());
         <AppSection v-if="s.type === 'appcat'" :cat-name="s.name" :meta="s.meta" />
         <MediaSection v-else-if="s.type === 'mediacat'" :cat-name="s.name" :meta="s.meta" />
         <ArticleSection v-else-if="s.type === 'articlecat'" :cat-name="s.name" :meta="s.meta" />
+        <BookSection v-else-if="s.type === 'bookcat'" :cat-name="s.name" :meta="s.meta" />
         <template v-else>
           <CategorySection
             :category="s.cat" :data-cat-id="s.cat._id"

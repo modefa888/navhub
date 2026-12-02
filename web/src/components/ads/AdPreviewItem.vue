@@ -6,6 +6,7 @@ import AdCard from './AdCard.vue';
 import AdAppCard from './AdAppCard.vue';
 import AdMediaCard from './AdMediaCard.vue';
 import AdArticleCard from './AdArticleCard.vue';
+import AdBookCard from './AdBookCard.vue';
 
 const props = defineProps({
   ad: { type: Object, required: true },
@@ -21,6 +22,7 @@ const props = defineProps({
   />
   <AdMediaCard v-else-if="ad.type === 'appcard' && cardKind === 'media'" :ad="ad" override />
   <AdArticleCard v-else-if="ad.type === 'appcard' && cardKind === 'article'" :ad="ad" override />
+  <AdBookCard v-else-if="ad.type === 'appcard' && cardKind === 'book'" :ad="ad" override />
   <AdAppCard v-else-if="ad.type === 'appcard'" :ad="ad" override />
   <AdCard v-else :ad="ad" override />
 </template>

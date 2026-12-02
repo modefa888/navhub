@@ -13,6 +13,7 @@ import SiteCard from '../sites/SiteCard.vue';
 import AppCard from '../apps/AppCard.vue';
 import MediaAdmin from './MediaAdmin.vue';
 import ArticleAdmin from './ArticleAdmin.vue';
+import BookAdmin from './BookAdmin.vue';
 import ImageBedAdmin from './ImageBedAdmin.vue';
 import TagInput from '../common/TagInput.vue';
 import { marked } from 'marked';
@@ -26,7 +27,7 @@ const emit = defineEmits(['close']);
 const props = defineProps({ page: { type: Boolean, default: false } });
 // 当前模块:写入 localStorage,刷新 /settings 后自动恢复到上次打开的模块(如 APP)
 const ADMIN_TAB_KEY = 'navhub_admin_tab';
-const VALID_TABS = ['sites', 'cats', 'ads', 'apps', 'media', 'articles', 'comments', 'import', 'log', 'dash', 'wap', 'account', 'images'];
+const VALID_TABS = ['sites', 'cats', 'ads', 'apps', 'media', 'articles', 'books', 'comments', 'import', 'log', 'dash', 'wap', 'account', 'images'];
 function readSavedTab() {
   try {
     const saved = localStorage.getItem(ADMIN_TAB_KEY);
@@ -40,6 +41,7 @@ watch(tab, (v) => {
 const filterCat = ref('');
 const mediaAdminRef = ref(null);
 const articleAdminRef = ref(null);
+const bookAdminRef = ref(null);
 const imageBedRef = ref(null);
 
 // 评论管理
@@ -87,6 +89,7 @@ watch(tab, (v) => {
   if (v === 'wap') loadWapStats();
   if (v === 'media') mediaAdminRef.value?.load();
   if (v === 'articles') articleAdminRef.value?.load();
+  if (v === 'books') bookAdminRef.value?.load();
   if (v === 'images') imageBedRef.value?.load();
 });
 async function deleteComment(c) {
@@ -280,7 +283,7 @@ function onBackdrop() {
 }
 
 /* ===== 数据备份(JSON):网站 / APP / 影视 / 广告 的导出与导入 ===== */
-const KIND_LABEL = { sites: '网站', apps: 'APP', media: '影视', articles: '文章', ads: '广告' };
+const KIND_LABEL = { sites: '网站', apps: 'APP', media: '影视', articles: '文章', books: '图书', ads: '广告' };
 const jsonModeOptions = [
   { value: 'merge', label: '合并模式(跳过已存在)' },
   { value: 'replace', label: '覆盖模式(清空后导入)' },
@@ -296,6 +299,7 @@ const EXPORT_META = {
   apps: { label: 'APP 数据', icon: '📱', desc: '应用、分类与截图信息' },
   media: { label: '影视分享数据', icon: '🎬', desc: '影视条目、分类、海报与分享链接' },
   articles: { label: '文章数据', icon: '📰', desc: '文章、分类、封面与正文' },
+  books: { label: '图书数据', icon: '📚', desc: '图书、分类、封面与元数据' },
   ads: { label: '广告数据', icon: '📣', desc: '广告位、投放内容与排序' },
 };
 const exportKinds = Object.entries(EXPORT_META).map(([value, meta]) => ({ value, ...meta }));
@@ -442,8 +446,9 @@ function confirmExportDownload() {
 
 // 从导出文件结构自动识别数据类型
 function detectJsonKind(items, declared) {
-  if (['sites', 'apps', 'media', 'articles', 'ads'].includes(declared)) return declared;
+  if (['sites', 'apps', 'media', 'articles', 'books', 'ads'].includes(declared)) return declared;
   const s = items[0] || {};
+  if ('isbn' in s || 'translator' in s || 'publisher' in s) return 'books';
   if ('cover' in s && 'details' in s && !('poster' in s) && !('backdrop' in s)) return 'articles';
   if ('poster' in s || 'backdrop' in s || 'links' in s || 'cast' in s) return 'media';
   if ('screenshots' in s || 'platform' in s || 'downloadUrl' in s) return 'apps';
@@ -752,6 +757,10 @@ async function saveOrder(ctx) {
         .filter((x) => x.type === 'articlecat')
         .map((x) => x.meta?._id)
         .filter(Boolean);
+      const bookCatIds = homeSections.value
+        .filter((x) => x.type === 'bookcat')
+        .map((x) => x.meta?._id)
+        .filter(Boolean);
       const catById = new Map(store.categories.map((c) => [c._id, c]));
       store.categories = catIds.map((id) => catById.get(id)).filter(Boolean);
       const appById = new Map(store.appCategories.map((c) => [c._id, c]));
@@ -760,6 +769,8 @@ async function saveOrder(ctx) {
       store.mediaCategories = mediaCatIds.map((id) => mediaById.get(id)).filter(Boolean);
       const articleById = new Map(store.articleCategories.map((c) => [c._id, c]));
       store.articleCategories = articleCatIds.map((id) => articleById.get(id)).filter(Boolean);
+      const bookById = new Map(store.bookCategories.map((c) => [c._id, c]));
+      store.bookCategories = bookCatIds.map((id) => bookById.get(id)).filter(Boolean);
       await Promise.all([
         api.reorderCategories(catIds.map((id, i) => ({ _id: id, order: i }))).catch(() => {}),
         appCatIds.length
@@ -770,6 +781,9 @@ async function saveOrder(ctx) {
           : Promise.resolve(),
         articleCatIds.length
           ? api.reorderArticleCategories(articleCatIds.map((id, i) => ({ _id: id, order: i }))).catch(() => {})
+          : Promise.resolve(),
+        bookCatIds.length
+          ? api.reorderBookCategories(bookCatIds.map((id, i) => ({ _id: id, order: i }))).catch(() => {})
           : Promise.resolve(),
       ]);
       showToast('首页区块顺序已保存');
@@ -1581,7 +1595,7 @@ const adMapSlots = {
     { key: 'sidebar', label: '📐 右侧栏', hint: '宽屏侧栏竖幅', pos: 'sidebar' },
     { key: 'inline', label: '📋 网站分类区块之间', hint: '文字/图片广告', pos: 'inline', noType: ['card'] },
     { key: 'card', label: '🎴 网站模拟卡片', hint: '混入网站卡片网格', pos: 'inline', type: 'card', scope: 'home' },
-    { key: 'appinline', label: '📱 APP/影视/文章模拟卡片', hint: '混入对应分类卡片网格', pos: 'appinline', presetType: 'appcard', scope: 'home' },
+    { key: 'appinline', label: '📱 APP/影视/文章/图书模拟卡片', hint: '混入对应分类卡片网格', pos: 'appinline', presetType: 'appcard', scope: 'home' },
     { key: 'footer', label: '📄 页脚上方', hint: '首页底部', pos: 'footer' },
   ],
   detail: [
@@ -1635,6 +1649,7 @@ watch(tab, (t) => {
     syncAppSubcats();
     syncMediaSubcats();
     syncArticleSubcats();
+    syncBookSubcats();
   }
 });
 
@@ -1652,7 +1667,7 @@ async function refreshStoreAds() {
 }
 
 const POS_LABEL = { banner: '首页横幅', inline: '分类之间', sidebar: '侧栏', footer: '页脚上方', detail: '详情页', detailL: '详情页左侧', detailR: '详情页右侧', appinline: 'APP 区块之间', categoryL: '分类页左侧', categoryR: '分类页右侧' };
-const TYPE_LABEL = { image: '图片', text: '文字卡片', html: '代码', card: '网站模拟卡片', appcard: '分类模拟卡片(APP/影视/文章)' };
+const TYPE_LABEL = { image: '图片', text: '文字卡片', html: '代码', card: '网站模拟卡片', appcard: '分类模拟卡片(APP/影视/文章/图书)' };
 // inline 广告在列表里显示它挂在哪个分类之后;模拟卡片则显示混入哪个分类网格
 function posLabel(a) {
   if (a.type === 'appcard') return `分类模拟卡片 · ${a.appCategory || '默认分类'}`;
@@ -1689,15 +1704,17 @@ const adCardCatOptions = computed(() => {
   store.appCategories.forEach((c) => out.push({ value: c.name, label: `📱 APP · ${c.name}` }));
   store.mediaCategories.forEach((c) => out.push({ value: c.name, label: `🎬 影视 · ${c.name}` }));
   store.articleCategories.forEach((c) => out.push({ value: c.name, label: `📰 文章 · ${c.name}` }));
+  store.bookCategories.forEach((c) => out.push({ value: c.name, label: `📚 图书 · ${c.name}` }));
   return [...new Map(out.map((o) => [o.value, o])).values()];
 });
 // 当前目标分类所属模块,决定后台预览用哪种卡片外观
 const adCardPreviewKind = computed(() => {
   // 显式卡片样式优先;否则按目标分类推断(影视/文章/APP)
-  if (['site', 'app', 'media', 'article'].includes(adForm.cardStyle)) return adForm.cardStyle;
+  if (['site', 'app', 'media', 'article', 'book'].includes(adForm.cardStyle)) return adForm.cardStyle;
   const n = adForm.appCategory;
   if (store.mediaCategories.some((c) => c.name === n)) return 'media';
   if (store.articleCategories.some((c) => c.name === n)) return 'article';
+  if (store.bookCategories.some((c) => c.name === n)) return 'book';
   return 'app';
 });
 // 页面切换:保留仍在当前页的广告位,否则落到该页第一个位置
@@ -1715,18 +1732,18 @@ const typeOptions = [
   { value: 'image', label: '🖼️ 图片 Banner' },
   { value: 'text', label: '📝 文字/链接卡片' },
   { value: 'card', label: '🃏 模拟卡片(混入网站网格)' },
-  { value: 'appcard', label: '🎴 分类模拟卡片(混入 APP/影视/文章网格)' },
+  { value: 'appcard', label: '🎴 分类模拟卡片(混入 APP/影视/文章/图书网格)' },
   { value: 'html', label: '🧩 自定义 HTML/JS' },
 ];
 // 内容类型只允许该广告位真正能渲染的类型:
-// appinline 除了混进 APP/影视/文章网格的 appcard,也支持在卡片区块前放一个独立广告位(image/text/html);
+// appinline 除了混进 APP/影视/文章/图书网格的 appcard,也支持在卡片区块前放一个独立广告位(image/text/html);
 // inline 额外支持 card 混入网站网格;其余独立广告位只渲染 image/text/html(AdZone 过滤掉 card/appcard)。
 const AD_TYPES_BY_POSITION = {
   appinline: ['image', 'text', 'appcard', 'html'],
   inline: ['image', 'text', 'card', 'html'],
 };
 const DEFAULT_TYPES = ['image', 'text', 'html'];
-// APP 区块前的独立广告默认按 APP/影视/文章卡片尺寸显示,避免图片横幅铺满整列
+// APP 区块前的独立广告默认按 APP/影视/文章/图书卡片尺寸显示,避免图片横幅铺满整列
 const CARD_AD_W = 232;
 const CARD_AD_H = 210;
 function allowedTypesFor(pos) { return AD_TYPES_BY_POSITION[pos] || DEFAULT_TYPES; }
@@ -3168,6 +3185,172 @@ async function removeArticleSub(sub, cat) {
   }
 }
 
+/* ===== 图书分类管理(与网站 / APP / 影视 / 文章分类独立) ===== */
+const bookCatModalOpen = ref(false);
+const bookCatIconUploading = ref(false);
+const bookCatForm = reactive({ _id: '', name: '', emoji: '📚', description: '', icon: '' });
+function bookCountOf(name) {
+  return store.books.filter((b) => b.category === name).length;
+}
+function openAddBookCat() {
+  Object.assign(bookCatForm, { _id: '', name: '', emoji: '📚', description: '', icon: '' });
+  bookCatModalOpen.value = true;
+}
+function openEditBookCat(c) {
+  Object.assign(bookCatForm, {
+    _id: c._id, name: c.name, emoji: c.emoji || '📚', description: c.description || '', icon: c.icon || '',
+  });
+  bookCatModalOpen.value = true;
+}
+async function onPickBookCatIcon(e) {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  if (!/^image\//i.test(file.type)) return showToast('请选择图片文件');
+  if (file.size > 4 * 1024 * 1024) return showToast('图片不能超过 4MB');
+  bookCatIconUploading.value = true;
+  try {
+    const r = await api.uploadScreenshot(await fileToDataUrl(file));
+    bookCatForm.icon = r.url;
+    showToast('图标已上传');
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    bookCatIconUploading.value = false;
+  }
+}
+async function saveBookCat() {
+  const name = bookCatForm.name.trim();
+  if (!name) return showToast('请填写图书分类名称');
+  const payload = {
+    name, emoji: bookCatForm.emoji.trim() || '📚',
+    description: bookCatForm.description.trim(), icon: bookCatForm.icon.trim(),
+  };
+  try {
+    if (bookCatForm._id) {
+      const old = store.bookCategories.find((x) => x._id === bookCatForm._id);
+      const updated = await api.updateBookCategory(bookCatForm._id, payload);
+      const i = store.bookCategories.findIndex((x) => x._id === updated._id);
+      if (i !== -1) store.bookCategories[i] = updated;
+      if (old && old.name !== updated.name) {
+        store.books.forEach((b) => { if (b.category === old.name) b.category = updated.name; });
+      }
+    } else {
+      const created = await api.createBookCategory(payload);
+      store.bookCategories.push(created);
+    }
+    bookCatModalOpen.value = false;
+    showToast('已保存');
+  } catch (e) {
+    showToast(e.status === 404 ? '图书分类接口未生效,请重启 Node 服务后再试' : e.message);
+  }
+}
+async function removeBookCat(c) {
+  if (!c._id) return showToast('该分类还没登记到目录,先点「登记/改名」保存一次即可管理');
+  if (!(await confirmRef.value.confirm({
+    title: '删除图书分类',
+    message: `删除「${c.name}」后,该分类下的 ${bookCountOf(c.name)} 本图书会变为未分类(图书本身保留)。确定吗?`,
+    confirmText: '删除', danger: true,
+  }))) return;
+  try {
+    await api.deleteBookCategory(c._id);
+    store.bookCategories = store.bookCategories.filter((x) => x._id !== c._id);
+    store.books.forEach((b) => { if (b.category === c.name) b.category = ''; });
+    showToast('已删除');
+  } catch (e) {
+    showToast(e.status === 404 ? '图书分类接口未生效,请重启 Node 服务后再试' : e.message);
+  }
+}
+
+/* ===== 图书二级分类管理 ===== */
+const bookSubModalOpen = ref(false);
+const bookSubForm = reactive({ _id: '', name: '', categoryId: '', categoryName: '' });
+function bookCatOfName(name) {
+  return store.bookCategories.find((c) => c.name === name);
+}
+function bookSubPills(cat) {
+  const list = cat._id
+    ? store.bookSubcats.filter((s) => String(s.category?._id || s.category) === String(cat._id)).map((s) => ({ ...s }))
+    : [];
+  const names = new Set(list.map((s) => s.name));
+  store.books.filter((b) => b.category === cat.name).forEach((b) => {
+    const n = String(b.subcategory || '').trim();
+    if (!n || names.has(n)) return;
+    names.add(n);
+    list.push({ _id: '', name: n, virtual: true });
+  });
+  return list;
+}
+let bookSubSynced = false;
+async function syncBookSubcats() {
+  if (!store.isAdmin || bookSubSynced || !store.bookCategories.length) return;
+  bookSubSynced = true;
+  for (const cat of store.bookCategories) {
+    const existing = new Set(
+      store.bookSubcats.filter((s) => String(s.category?._id || s.category) === String(cat._id)).map((s) => s.name)
+    );
+    const used = [...new Set(store.books.filter((b) => b.category === cat.name).map((b) => b.subcategory).filter(Boolean))];
+    for (const name of used) {
+      if (existing.has(name)) continue;
+      try {
+        store.bookSubcats.push(await api.createBookSubcategory({ name, category: cat._id }));
+      } catch { /* 已存在或接口未就绪 */ }
+    }
+  }
+}
+function openAddBookSub(cat) {
+  if (!cat._id) return showToast('请先登记该图书分类(点「登记/改名」)后再添加二级分类');
+  Object.assign(bookSubForm, { _id: '', name: '', categoryId: String(cat._id), categoryName: cat.name });
+  bookSubModalOpen.value = true;
+}
+function openEditBookSub(sub, cat) {
+  if (!sub._id) return showToast('该二级分类还没登记到目录,请重启 Node 服务后会自动登记');
+  Object.assign(bookSubForm, { _id: sub._id, name: sub.name, categoryId: String(sub.category), categoryName: cat.name });
+  bookSubModalOpen.value = true;
+}
+async function saveBookSub() {
+  const name = bookSubForm.name.trim();
+  if (!name) return showToast('请填写二级分类名称');
+  try {
+    if (bookSubForm._id) {
+      const old = store.bookSubcats.find((x) => x._id === bookSubForm._id);
+      const updated = await api.updateBookSubcategory(bookSubForm._id, { name });
+      const i = store.bookSubcats.findIndex((x) => x._id === updated._id);
+      if (i !== -1) store.bookSubcats[i] = updated;
+      if (old && old.name !== updated.name) {
+        const patch = { subcategory: updated.name };
+        store.books.forEach((b) => {
+          if (b.category === bookSubForm.categoryName && b.subcategory === old.name) Object.assign(b, patch);
+        });
+      }
+    } else {
+      const created = await api.createBookSubcategory({ name, category: bookSubForm.categoryId });
+      store.bookSubcats.push(created);
+    }
+    bookSubModalOpen.value = false;
+    showToast('已保存');
+  } catch (e) {
+    showToast(e.status === 404 ? '图书二级分类接口未生效,请重启 Node 服务后再试' : e.message);
+  }
+}
+async function removeBookSub(sub, cat) {
+  if (!(await confirmRef.value.confirm({
+    title: '删除图书二级分类',
+    message: `删除「${sub.name}」后,该分类下图书的二级分类会被清空(图书本身保留)。确定吗?`,
+    confirmText: '删除', danger: true,
+  }))) return;
+  try {
+    await api.deleteBookSubcategory(sub._id);
+    store.bookSubcats = store.bookSubcats.filter((x) => x._id !== sub._id);
+    store.books.forEach((b) => {
+      if (b.category === cat.name && b.subcategory === sub.name) b.subcategory = '';
+    });
+    showToast('已删除');
+  } catch (e) {
+    showToast(e.status === 404 ? '图书二级分类接口未生效,请重启 Node 服务后再试' : e.message);
+  }
+}
+
 /* ===== 书签导入:先在本地解析预览,二次确认后才写入数据库 ===== */
 const importView = ref('bookmark');  // bookmark | backup,导入面板内的子标签
 const importing = ref(false);
@@ -3718,9 +3901,9 @@ async function onClearOpLogs() {
 /* ===== 数据可视化面板 ===== */
 // 所有统计都基于 store 现有数据实时计算,无需额外请求
 const heatOf = (s) => (s.views || 0) + (s.clicks || 0) * 2 + (s.likes || 0) * 5;
-// 四类内容统一汇总:网站 / APP / 影视 / 文章
+// 五类内容统一汇总:网站 / APP / 影视 / 文章 / 图书
 const dashAllContent = computed(() => [
-  ...store.sites, ...store.apps, ...store.medias, ...store.articles,
+  ...store.sites, ...store.apps, ...store.medias, ...store.articles, ...store.books,
 ]);
 
 const dashTotal = computed(() => ({
@@ -3733,6 +3916,8 @@ const dashTotal = computed(() => ({
   mediaCategories: store.mediaCategories.length,
   articles: store.articles.length,
   articleCategories: store.articleCategories.length,
+  books: store.books.length,
+  bookCategories: store.bookCategories.length,
   ads: store.ads.length,
 }));
 const dashViews = computed(() => dashAllContent.value.reduce((n, s) => n + (s.views || 0), 0));
@@ -3746,7 +3931,8 @@ const dashKpis = computed(() => [
   { icon: '📱', label: 'APP 总数', value: dashTotal.value.apps, bg: 'rgba(34,197,94,.14)', fg: '#22c55e', tip: '' },
   { icon: '🎬', label: '影视总数', value: dashTotal.value.medias, bg: 'rgba(239,68,68,.14)', fg: '#ef4444', tip: '' },
   { icon: '📰', label: '文章总数', value: dashTotal.value.articles, bg: 'rgba(20,184,166,.14)', fg: '#14b8a6', tip: '' },
-  { icon: '👁️', label: '总浏览量', value: fmtK(dashViews.value), bg: 'rgba(245,158,11,.14)', fg: '#f59e0b', tip: '网站/APP/影视/文章详情页浏览量合计' },
+  { icon: '📚', label: '图书总数', value: dashTotal.value.books, bg: 'rgba(59,130,246,.14)', fg: '#3b82f6', tip: '' },
+  { icon: '👁️', label: '总浏览量', value: fmtK(dashViews.value), bg: 'rgba(245,158,11,.14)', fg: '#f59e0b', tip: '网站/APP/影视/文章/图书/图书详情页浏览量合计' },
   { icon: '🔥', label: '综合热度', value: fmtK(dashHeat.value), bg: 'rgba(236,72,153,.14)', fg: '#ec4899', tip: '浏览×1 + 跳转×2 + 点赞×5(全模块)' },
 ]);
 
@@ -3770,8 +3956,10 @@ function categoryCounts(categories, items) {
 }
 const dashCatMedias = computed(() => categoryCounts(store.mediaCategories, store.medias));
 const dashCatArticles = computed(() => categoryCounts(store.articleCategories, store.articles));
+const dashCatBooks = computed(() => categoryCounts(store.bookCategories, store.books));
 const dashCatMediaMax = computed(() => Math.max(1, ...dashCatMedias.value.map((c) => c.n)));
 const dashCatArticleMax = computed(() => Math.max(1, ...dashCatArticles.value.map((c) => c.n)));
+const dashCatBookMax = computed(() => Math.max(1, ...dashCatBooks.value.map((c) => c.n)));
 
 // 各平台 APP 数量(环形图)
 const dashAppPlatform = computed(() => {
@@ -3786,12 +3974,13 @@ const dashAppPlatform = computed(() => {
 });
 const dashAppPlatformTotal = computed(() => dashAppPlatform.value.reduce((n, p) => n + p.n, 0));
 
-// 热度 Top(全模块混合:网站/APP/影视/文章)
+// 热度 Top(全模块混合:网站/APP/影视/文章/图书)
 const DASH_CONTENT_KIND = [
   { key: 'site', icon: '🌐' },
   { key: 'app', icon: '📱' },
   { key: 'media', icon: '🎬' },
   { key: 'article', icon: '📰' },
+  { key: 'book', icon: '📚' },
 ];
 const dashTopSites = computed(() =>
   [
@@ -3799,6 +3988,7 @@ const dashTopSites = computed(() =>
     ...store.apps.map((s) => ({ ...s, _kind: 'app' })),
     ...store.medias.map((s) => ({ ...s, _kind: 'media' })),
     ...store.articles.map((s) => ({ ...s, _kind: 'article' })),
+    ...store.books.map((s) => ({ ...s, _kind: 'book' })),
   ]
     .map((s) => ({
       name: s.name,
@@ -4264,7 +4454,7 @@ defineExpose({ openAddSite });
       </div>
 
       <div class="tabs">
-        <button v-for="t in [['sites','网站'],['cats','分类'],['ads','广告'],['apps','APP'],['media','影视'],['articles','文章'],['comments','评论'],['import','导入'],['log','记录'],['dash','统计'],['wap','WAP'],['account','账号'],['images','图床']]" :key="t[0]"
+        <button v-for="t in [['sites','网站'],['cats','分类'],['ads','广告'],['apps','APP'],['media','影视'],['articles','文章'],['books','图书'],['comments','评论'],['import','导入'],['log','记录'],['dash','统计'],['wap','WAP'],['account','账号'],['images','图床']]" :key="t[0]"
           class="tab" :class="{ active: tab === t[0] }" @click="tab = t[0]">{{ t[1] }}</button>
       </div>
 
@@ -4319,9 +4509,10 @@ defineExpose({ openAddSite });
       <!-- 分类:网站 / APP / 影视分类同页展示 -->
       <div v-if="tab === 'cats'" class="pane">
         <div class="pane-head bar-head">
-          <span class="hint bar-hint" title="网站、APP、影视、文章分类混排在一起,拖拽 ⋮⋮ 决定首页各区块的先后顺序;每行下方可维护二级分类">
-            网站 + APP + 影视 + 文章分类混排,拖拽 ⋮⋮ 决定首页区块顺序
+          <span class="hint bar-hint" title="网站、APP、影视、文章、图书分类混排在一起,拖拽 ⋮⋮ 决定首页各区块的先后顺序;每行下方可维护二级分类">
+            网站 + APP + 影视 + 文章 + 图书分类混排,拖拽 ⋮⋮ 决定首页区块顺序
           </span>
+          <button class="btn" @click="openAddBookCat()">＋ 添加图书分类</button>
           <button class="btn" @click="openAddArticleCat()">＋ 添加文章分类</button>
           <button class="btn" @click="openAddMediaCat()">＋ 添加影视分类</button>
           <button class="btn primary bar-add" @click="openAddCat()">＋ 添加分类</button>
@@ -4329,7 +4520,7 @@ defineExpose({ openAddSite });
         <div class="pane-body">
           <div class="list">
             <template v-for="s in homeSections" :key="s.key">
-              <div class="item" :class="[s.type === 'cat' ? 'cat-item' : (s.type === 'mediacat' ? 'media-cat-item' : s.type === 'articlecat' ? 'article-cat-item' : 'app-cat-item'), { dragging: draggingId === s.key }]"
+              <div class="item" :class="[s.type === 'cat' ? 'cat-item' : (s.type === 'mediacat' ? 'media-cat-item' : s.type === 'articlecat' ? 'article-cat-item' : s.type === 'bookcat' ? 'book-cat-item' : 'app-cat-item'), { dragging: draggingId === s.key }]"
                 data-drag-kind="layout" :data-drag-id="s.key"
                 @pointerdown="onRowPointerDown($event, 'layout', { _id: s.key })"
               >
@@ -4341,7 +4532,7 @@ defineExpose({ openAddSite });
                   </template>
                   <template v-else>
                     <img v-if="s.meta.icon" :src="s.meta.icon" alt="" referrerpolicy="no-referrer" />
-                    <template v-else>{{ s.meta.emoji || (s.type === 'mediacat' ? '🎬' : s.type === 'articlecat' ? '📰' : '📱') }}</template>
+                    <template v-else>{{ s.meta.emoji || (s.type === 'mediacat' ? '🎬' : s.type === 'articlecat' ? '📰' : s.type === 'bookcat' ? '📚' : '📱') }}</template>
                   </template>
                 </span>
                 <div class="meta">
@@ -4354,20 +4545,23 @@ defineExpose({ openAddSite });
                     <template v-else-if="s.type === 'articlecat'">
                       {{ articleCountOf(s.name) }} 篇文章<template v-if="s.meta.description"> · {{ s.meta.description }}</template>
                     </template>
+                    <template v-else-if="s.type === 'bookcat'">
+                      {{ bookCountOf(s.name) }} 本图书<template v-if="s.meta.description"> · {{ s.meta.description }}</template>
+                    </template>
                     <template v-else>
                       {{ appCountOf(s.name) }} 个 APP<template v-if="s.meta.description"> · {{ s.meta.description }}</template>
                     </template>
                   </span>
                 </div>
                 <span class="cnt-badge">
-                  {{ s.type === 'cat' ? `${s.cat.siteCount || 0} 个网站` : (s.type === 'mediacat' ? '影视分类' : s.type === 'articlecat' ? '文章分类' : 'APP 分类') }}
+                  {{ s.type === 'cat' ? `${s.cat.siteCount || 0} 个网站` : (s.type === 'mediacat' ? '影视分类' : s.type === 'articlecat' ? '文章分类' : s.type === 'bookcat' ? '图书分类' : 'APP 分类') }}
                 </span>
                 <div class="ops">
-                  <button class="btn small" @click="s.type === 'cat' ? openEditCat(s.cat) : (s.type === 'mediacat' ? openEditMediaCat(s.meta) : s.type === 'articlecat' ? openEditArticleCat(s.meta) : openEditAppCat(s.meta))">
+                  <button class="btn small" @click="s.type === 'cat' ? openEditCat(s.cat) : (s.type === 'mediacat' ? openEditMediaCat(s.meta) : s.type === 'articlecat' ? openEditArticleCat(s.meta) : s.type === 'bookcat' ? openEditBookCat(s.meta) : openEditAppCat(s.meta))">
                     {{ s.type === 'cat' ? '编辑' : (s.meta._id ? '编辑' : '登记/改名') }}
                   </button>
                   <button v-if="s.type === 'cat' || s.meta._id" class="btn small danger"
-                    @click="s.type === 'cat' ? removeCat(s.cat) : (s.type === 'mediacat' ? removeMediaCat(s.meta) : s.type === 'articlecat' ? removeArticleCat(s.meta) : removeAppCat(s.meta))">删除</button>
+                    @click="s.type === 'cat' ? removeCat(s.cat) : (s.type === 'mediacat' ? removeMediaCat(s.meta) : s.type === 'articlecat' ? removeArticleCat(s.meta) : s.type === 'bookcat' ? removeBookCat(s.meta) : removeAppCat(s.meta))">删除</button>
                 </div>
               </div>
 
@@ -4404,6 +4598,17 @@ defineExpose({ openAddSite });
                     {{ sub.name }}<i v-if="!sub.virtual" class="x" title="删除该二级分类" @click.stop="removeArticleSub(sub, s.meta)">×</i>
                   </button>
                   <button class="sub-add" @click="openAddArticleSub(s.meta)">＋ 添加二级分类</button>
+                </template>
+                <template v-else-if="s.type === 'bookcat'">
+                  <button
+                    v-for="sub in bookSubPills(s.meta)" :key="sub.name" class="sub-pill"
+                    :class="{ virtual: sub.virtual }"
+                    :title="sub.virtual ? '尚未登记到目录(重启服务后自动登记)' : `点击重命名「${sub.name}」`"
+                    @click="openEditBookSub(sub, s.meta)"
+                  >
+                    {{ sub.name }}<i v-if="!sub.virtual" class="x" title="删除该二级分类" @click.stop="removeBookSub(sub, s.meta)">×</i>
+                  </button>
+                  <button class="sub-add" @click="openAddBookSub(s.meta)">＋ 添加二级分类</button>
                 </template>
                 <template v-else>
                   <button
@@ -4660,6 +4865,11 @@ defineExpose({ openAddSite });
         <ArticleAdmin ref="articleAdminRef" />
       </div>
 
+      <!-- 图书 -->
+      <div v-if="tab === 'books'" class="pane">
+        <BookAdmin ref="bookAdminRef" />
+      </div>
+
       <!-- 图床 -->
       <div v-if="tab === 'images'" class="pane">
         <ImageBedAdmin ref="imageBedRef" />
@@ -4694,7 +4904,7 @@ defineExpose({ openAddSite });
             <div v-for="c in cmVisible" :key="c._id" class="cm-row" :class="{ 'cm-pending': c.status === 'pending', 'cm-hidden': c.status === 'hidden' }">
               <div class="cm-main">
                 <div class="cm-meta">
-                  <span class="cm-target">{{ c.targetType === 'site' ? '网站' : (c.targetType === 'media' ? '影视' : c.targetType === 'article' ? '文章' : 'APP') }} · {{ c.targetName }}</span>
+                  <span class="cm-target">{{ c.targetType === 'site' ? '网站' : (c.targetType === 'media' ? '影视' : c.targetType === 'article' ? '文章' : c.targetType === 'book' ? '图书' : 'APP') }} · {{ c.targetName }}</span>
                   <span class="cm-author">{{ c.author }}</span>
                   <span v-if="c.replyTo" class="cm-reply">回复 @{{ c.replyTo }}</span>
                   <span v-if="c.isAdmin" class="cm-admin">管理员</span>
@@ -5133,7 +5343,7 @@ defineExpose({ openAddSite });
       <!-- 账号 -->
       <div v-if="tab === 'dash'" class="pane dash-pane">
         <div class="pane-head bar-head">
-          <span class="hint bar-hint">实时统计全站数据:网站/APP/影视/文章的内容规模、热度排行、分类分布与平台构成,数据随管理操作实时更新</span>
+          <span class="hint bar-hint">实时统计全站数据:网站/APP/影视/文章/图书的内容规模、热度排行、分类分布与平台构成,数据随管理操作实时更新</span>
           <button class="btn small" @click="loadData(true)">↻ 刷新</button>
         </div>
         <div class="pane-body dash-body">
@@ -5204,6 +5414,21 @@ defineExpose({ openAddSite });
                   <span class="dash-hbar-name" :title="c.name">{{ c.icon }} {{ c.name }}</span>
                   <span class="dash-hbar-track">
                     <i :style="{ width: (c.n / dashCatArticleMax * 100).toFixed(1) + '%' }"></i>
+                  </span>
+                  <span class="dash-hbar-val">{{ c.n }}</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 图书分类分布 -->
+            <div class="dash-card">
+              <h4 class="dash-title">📚 图书分类分布</h4>
+              <div v-if="!dashCatBooks.length" class="dash-empty">还没有图书分类内容</div>
+              <div v-else class="dash-hbars">
+                <div v-for="c in dashCatBooks" :key="c.name" class="dash-hbar">
+                  <span class="dash-hbar-name" :title="c.name">{{ c.icon }} {{ c.name }}</span>
+                  <span class="dash-hbar-track">
+                    <i :style="{ width: (c.n / dashCatBookMax * 100).toFixed(1) + '%' }"></i>
                   </span>
                   <span class="dash-hbar-val">{{ c.n }}</span>
                 </div>
@@ -5298,6 +5523,7 @@ defineExpose({ openAddSite });
                 <span>APP 分类 {{ dashTotal.appCategories }}</span>
                 <span>影视分类 {{ dashTotal.mediaCategories }}</span>
                 <span>文章分类 {{ dashTotal.articleCategories }}</span>
+                <span>图书分类 {{ dashTotal.bookCategories }}</span>
               </div>
             </div>
           </div>
@@ -6136,7 +6362,7 @@ defineExpose({ openAddSite });
           <div class="field"><label>跳转链接(可选)</label><input v-model="adForm.linkUrl" class="input" placeholder="https://example.com" /></div>
         </template>
 
-        <!-- 分类模拟卡片(APP/影视/文章):每种卡片样式都有对应编辑项 -->
+        <!-- 分类模拟卡片(APP/影视/文章/图书):每种卡片样式都有对应编辑项 -->
         <template v-else-if="adForm.type === 'appcard'">
           <div class="field">
             <label>卡片样式</label>
@@ -6486,6 +6712,68 @@ defineExpose({ openAddSite });
       <div class="actions">
         <button class="btn" @click="articleSubModalOpen = false">取消</button>
         <button class="btn primary" :disabled="!articleSubForm.name.trim()" @click="saveArticleSub">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 图书分类表单模态 -->
+  <div v-if="bookCatModalOpen" class="overlay">
+    <div class="modal">
+      <h3>{{ bookCatForm._id ? '编辑图书分类' : '添加图书分类' }}</h3>
+      <div class="row">
+        <div class="field" style="flex: 0 0 96px">
+          <label>图标</label>
+          <input v-model="bookCatForm.emoji" class="input" maxlength="8" placeholder="📚" />
+        </div>
+        <div class="field" style="flex: 1; min-width: 0">
+          <label>名称</label>
+          <input v-model="bookCatForm.name" class="input" maxlength="30" placeholder="图书分类名称"
+            @keydown.enter="saveBookCat" />
+        </div>
+      </div>
+      <div class="field">
+        <label>描述(可选)</label>
+        <input v-model="bookCatForm.description" class="input" maxlength="100" placeholder="一句话说明" />
+      </div>
+      <div class="field">
+        <label>图标图片(可选,填了优先显示图片)</label>
+        <div class="row icon-row">
+          <span class="icon-preview" :title="bookCatForm.icon || '未设置'">
+            <img v-if="bookCatForm.icon" :key="bookCatForm.icon" :src="bookCatForm.icon" alt="" referrerpolicy="no-referrer" />
+            <span v-else class="ph">{{ bookCatForm.emoji || '📚' }}</span>
+          </span>
+          <input v-model="bookCatForm.icon" class="input" placeholder="https://…/icon.png" />
+          <label class="btn small" :class="{ disabled: bookCatIconUploading }" title="上传本地图片(≤4MB)">
+            {{ bookCatIconUploading ? '上传中…' : '上传' }}
+            <input type="file" accept="image/*" hidden :disabled="bookCatIconUploading" @change="onPickBookCatIcon" />
+          </label>
+        </div>
+      </div>
+      <p class="hint">图书分类独立于网站 / APP / 影视 / 文章分类;重命名会同步更新已有图书的分类。</p>
+      <div class="actions">
+        <button class="btn" @click="bookCatModalOpen = false">取消</button>
+        <button class="btn primary" :disabled="!bookCatForm.name.trim()" @click="saveBookCat">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 图书二级分类表单模态 -->
+  <div v-if="bookSubModalOpen" class="overlay">
+    <div class="modal">
+      <h3>{{ bookSubForm._id ? '重命名图书二级分类' : '添加图书二级分类' }}</h3>
+      <div class="field">
+        <label>所属分类</label>
+        <input class="input" :value="bookSubForm.categoryName" readonly />
+      </div>
+      <div class="field">
+        <label>名称(同一级分类下唯一)</label>
+        <input v-model="bookSubForm.name" class="input" maxlength="30" placeholder="如:长篇 / 历史 / 编程"
+          @keydown.enter="saveBookSub" />
+      </div>
+      <p class="hint">重命名会同步更新已有图书的二级分类。</p>
+      <div class="actions">
+        <button class="btn" @click="bookSubModalOpen = false">取消</button>
+        <button class="btn primary" :disabled="!bookSubForm.name.trim()" @click="saveBookSub">保存</button>
       </div>
     </div>
   </div>

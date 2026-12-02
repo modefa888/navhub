@@ -33,6 +33,7 @@ router.put('/', requireAuth, async (req, res) => {
   if (key === 'app-detail') cacheClear('apps:');
   if (key === 'media-detail') cacheClear('media:');
   if (key === 'article-detail') cacheClear('articles:');
+  if (key === 'book-detail') cacheClear('books:');
   res.json({ key: doc.key, sections: doc.sections, hiddenSections: doc.hiddenSections });
 });
 

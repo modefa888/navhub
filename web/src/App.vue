@@ -16,6 +16,7 @@ import SiteDetailPage from './pages/SiteDetailPage.vue';
 import AppDetailPage from './pages/AppDetailPage.vue';
 import MediaDetailPage from './pages/MediaDetailPage.vue';
 import ArticleDetailPage from './pages/ArticleDetailPage.vue';
+import BookDetailPage from './pages/BookDetailPage.vue';
 import CategoryDetailPage from './pages/CategoryDetailPage.vue';
 import { parseCategoryRoute } from './utils/categoryRoute.js';
 
@@ -53,7 +54,7 @@ const route = ref(location.pathname + location.search);
 window.addEventListener('popstate', () => (route.value = location.pathname + location.search));
 const pathOnly = computed(() => route.value.split('?')[0]);
 // 详情页链接但找不到对应内容:显示友好提示,不再静默回退到首页
-const isDetailRoute = computed(() => /^\/(site|app|media|movie|article|category)\//.test(pathOnly.value));
+const isDetailRoute = computed(() => /^\/(site|app|media|movie|article|book|category)\//.test(pathOnly.value));
 
 // 详情页/设置页切换时由 script 自己控制滚动位置,禁用浏览器自动恢复
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
@@ -172,6 +173,11 @@ const detailArticle = computed(() => {
   if (!m) return null;
   return store.articles.find((x) => x._id === m[1]) || null;
 });
+const detailBook = computed(() => {
+  const m = route.value.match(/^\/book\/([a-f0-9]{24})$/i);
+  if (!m) return null;
+  return store.books.find((x) => x._id === m[1]) || null;
+});
 const categoryRoute = computed(() => parseCategoryRoute(route.value));
 const categoryLoading = computed(() => {
   const c = categoryRoute.value;
@@ -179,6 +185,7 @@ const categoryLoading = computed(() => {
   if (c.type === 'app') return store.appsLoading;
   if (c.type === 'media') return store.mediasLoading;
   if (c.type === 'article') return store.articlesLoading;
+  if (c.type === 'book') return store.booksLoading;
   return store.loading;
 });
 </script>
@@ -205,12 +212,14 @@ const categoryLoading = computed(() => {
         || (pathOnly.startsWith('/app/') && store.appsLoading && !detailApp)
         || (/^\/(media|movie)\//.test(pathOnly) && store.mediasLoading && !detailMedia)
         || (pathOnly.startsWith('/article/') && store.articlesLoading && !detailArticle)
+        || (pathOnly.startsWith('/book/') && store.booksLoading && !detailBook)
         || categoryLoading"
     />
     <SiteDetailPage v-else-if="detailSite" :site="detailSite" />
     <AppDetailPage v-else-if="detailApp" :app="detailApp" />
     <MediaDetailPage v-else-if="detailMedia" :media="detailMedia" />
     <ArticleDetailPage v-else-if="detailArticle" :article="detailArticle" />
+    <BookDetailPage v-else-if="detailBook" :book="detailBook" />
     <CategoryDetailPage v-else-if="categoryRoute" :type="categoryRoute.type" :name="categoryRoute.name" :sub="categoryRoute.sub" />
     <SettingsPage v-else-if="pathOnly === '/settings'" :route-path="route" />
     <HomeSkeleton v-else-if="store.loading" class="flex-fill" />

@@ -47,6 +47,10 @@ export const store = reactive({
   articleSubcats: [],    // 文章二级分类
   articles: [],          // 文章(已上线)
   articlesLoading: true, // 文章列表加载中
+  bookCategories: [],    // 图书一级分类
+  bookSubcats: [],       // 图书二级分类
+  books: [],             // 图书(已上线)
+  booksLoading: true,    // 图书列表加载中
   sites: [],
   topSites: [],
   ads: [],               // 已上线的广告(按位置过滤渲染)
@@ -142,6 +146,11 @@ export async function loadData(silent = false) {
     });
     api.articleCategories().then((list) => (store.articleCategories = list)).catch(() => {});
     api.articleSubcategories().then((list) => (store.articleSubcats = list)).catch(() => {});
+    api.books().then((list) => (store.books = list)).catch(() => {}).finally(() => {
+      store.booksLoading = false;
+    });
+    api.bookCategories().then((list) => (store.bookCategories = list)).catch(() => {});
+    api.bookSubcategories().then((list) => (store.bookSubcats = list)).catch(() => {});
   } catch (e) {
     if (!silent) store.error = friendlyError(e);
   } finally {
@@ -299,6 +308,7 @@ export const homeSections = computed(() => {
   const appMeta = new Map(store.appCategories.map((c) => [c.name, c]));
   const mediaMeta = new Map(store.mediaCategories.map((c) => [c.name, c]));
   const articleMeta = new Map(store.articleCategories.map((c) => [c.name, c]));
+  const bookMeta = new Map(store.bookCategories.map((c) => [c.name, c]));
 
   // APP 一级分类:分类目录里的顺序 + APP 实际用到的分类(目录外的按出现顺序补在后面)
   const appNames = [];
@@ -331,6 +341,16 @@ export const homeSections = computed(() => {
   store.articles.forEach((a) => addArticleName(a.category));
   const knownArticleNames = new Set(articleNames);
 
+  // 图书一级分类:目录 + 实际使用的分类
+  const bookNames = [];
+  const addBookName = (n) => {
+    const name = String(n || '').trim();
+    if (name && !bookNames.includes(name)) bookNames.push(name);
+  };
+  store.bookCategories.forEach((c) => addBookName(c.name));
+  store.books.forEach((b) => addBookName(b.category));
+  const knownBookNames = new Set(bookNames);
+
   const out = [];
   const used = new Set();
   const pushCat = (cat) => {
@@ -360,11 +380,19 @@ export const homeSections = computed(() => {
     out.push({ type: 'articlecat', key, name, meta: articleMeta.get(name) || { name } });
   };
   const pushAllArticles = () => articleNames.forEach(pushArticle);
+  const pushBook = (name) => {
+    const key = `bookcat:${name}`;
+    if (used.has(key)) return;
+    used.add(key);
+    out.push({ type: 'bookcat', key, name, meta: bookMeta.get(name) || { name } });
+  };
+  const pushAllBooks = () => bookNames.forEach(pushBook);
 
   order.forEach((k) => {
     if (k === 'app') return pushAllApps();          // 兼容旧配置:一个 'app' 代表全部 APP 区块
     if (k === 'media') return pushAllMedia();       // 兼容:一个 'media' 代表全部影视区块
     if (k === 'article') return pushAllArticles();  // 兼容:一个 'article' 代表全部文章区块
+    if (k === 'book') return pushAllBooks();        // 兼容:一个 'book' 代表全部图书区块
     if (k.startsWith('appcat:')) {
       // 分类改名/删除后,顺序里可能残留 appcat:旧名,跳过这些空壳区块
       const name = k.slice(7);
@@ -381,14 +409,20 @@ export const homeSections = computed(() => {
       if (knownArticleNames.has(name)) pushArticle(name);
       return;
     }
+    if (k.startsWith('bookcat:')) {
+      const name = k.slice(8);
+      if (knownBookNames.has(name)) pushBook(name);
+      return;
+    }
     const cat = catByKey.get(k);
     if (cat) pushCat(cat);
   });
 
-  // 没配置过顺序的:网站分类按 order 追加,再补上 APP / 影视 / 文章分类
+  // 没配置过顺序的:网站分类按 order 追加,再补上 APP / 影视 / 文章 / 图书分类
   store.categories.forEach(pushCat);
   appNames.forEach(pushApp);
   mediaNames.forEach(pushMedia);
   articleNames.forEach(pushArticle);
+  bookNames.forEach(pushBook);
   return out;
 });

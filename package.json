@@ -16,7 +16,9 @@
     "seed:media": "node scripts/seed-media.js",
     "seed:media:clean": "node scripts/seed-media.js --clean",
     "seed:subcats": "node scripts/seed-subcats.js",
-    "seed:subcats:clear": "node scripts/seed-subcats.js --clear"
+    "seed:subcats:clear": "node scripts/seed-subcats.js --clear",
+    "seed:books": "node scripts/seed-books.js",
+    "seed:books:clean": "node scripts/seed-books.js --clean"
   },
   "engines": {
     "node": ">=18"

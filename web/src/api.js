@@ -166,7 +166,32 @@ export const api = {
   articleLike: (id) => request(`/api/articles/${id}/like`, { method: 'POST' }),
   articleUnlike: (id) => request(`/api/articles/${id}/like`, { method: 'DELETE' }),
 
-  // 公共评论区(网站、APP、影视与文章详情页共用)
+  // 图书分类(与网站 / APP / 影视 / 文章分类独立)
+  bookCategories: () => request('/api/book-categories'),
+  createBookCategory: (body) => request('/api/book-categories', { method: 'POST', body }),
+  updateBookCategory: (id, body) => request(`/api/book-categories/${id}`, { method: 'PUT', body }),
+  deleteBookCategory: (id, silent = false) => request(`/api/book-categories/${id}`, { method: 'DELETE', silent }),
+  reorderBookCategories: (items) => request('/api/book-categories/reorder', { method: 'PUT', body: { items } }),
+  // 图书二级分类
+  bookSubcategories: (categoryId = '') =>
+    request(`/api/book-subcategories${categoryId ? `?categoryId=${categoryId}` : ''}`),
+  createBookSubcategory: (body) => request('/api/book-subcategories', { method: 'POST', body }),
+  updateBookSubcategory: (id, body) => request(`/api/book-subcategories/${id}`, { method: 'PUT', body }),
+  deleteBookSubcategory: (id, silent = false) => request(`/api/book-subcategories/${id}`, { method: 'DELETE', silent }),
+  reorderBookSubcategories: (items) => request('/api/book-subcategories/reorder', { method: 'PUT', body: { items } }),
+
+  // 图书
+  books: (all = false) => request(all ? '/api/books/all' : '/api/books'),
+  createBook: (body) => request('/api/books', { method: 'POST', body }),
+  updateBook: (id, body) => request(`/api/books/${id}`, { method: 'PUT', body }),
+  deleteBook: (id, silent = false) => request(`/api/books/${id}`, { method: 'DELETE', silent }),
+  reorderBooks: (items) => request('/api/books/reorder', { method: 'PUT', body: { items } }),
+  bookClick: (id) => request(`/api/books/${id}/click`, { method: 'POST' }),
+  bookView: (id) => request(`/api/books/${id}/view`, { method: 'POST' }),
+  bookLike: (id) => request(`/api/books/${id}/like`, { method: 'POST' }),
+  bookUnlike: (id) => request(`/api/books/${id}/like`, { method: 'DELETE' }),
+
+  // 公共评论区(网站、APP、影视、文章与图书详情页共用)
   captcha: () => request('/api/captcha'),
   verifyCaptcha: (id, code) => request('/api/captcha/verify', { method: 'POST', body: { id, code } }),
   comments: (targetType, targetId) =>

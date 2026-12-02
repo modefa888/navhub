@@ -16,21 +16,25 @@ const items = computed(() =>
     }
     const isMedia = s.type === 'mediacat';
     const isArticle = s.type === 'articlecat';
+    const isBook = s.type === 'bookcat';
     return {
       key: s.key,
       jumpId: s.key,
-      icon: s.meta.emoji || (isMedia ? '🎬' : isArticle ? '📰' : '📱'),
+      icon: s.meta.emoji || (isMedia ? '🎬' : isArticle ? '📰' : isBook ? '📚' : '📱'),
       img: s.meta.icon || '',
       name: s.name,
       count: isMedia
         ? store.medias.filter((m) => m.category === s.name).length
         : isArticle
           ? store.articles.filter((a) => a.category === s.name).length
-          : store.apps.filter((a) => (a.category || 'APP 推荐') === s.name).length,
+          : isBook
+            ? store.books.filter((b) => b.category === s.name).length
+            : store.apps.filter((a) => (a.category || 'APP 推荐') === s.name).length,
       cat: null,
-      isApp: !isMedia && !isArticle,
+      isApp: !isMedia && !isArticle && !isBook,
       isMedia,
       isArticle,
+      isBook,
     };
   })
 );
@@ -94,9 +98,9 @@ function onDrop(e, target) {
         :key="it.key"
         class="cat"
         :class="{ active: store.activeCategoryId === it.jumpId, app: it.isApp, media: it.isMedia }"
-        :draggable="store.isAdmin && !it.isApp && !it.isMedia && !it.isArticle"
+        :draggable="store.isAdmin && !it.isApp && !it.isMedia && !it.isArticle && !it.isBook"
         @click="jump(it.jumpId)"
-        @dragstart="!it.isApp && !it.isMedia && !it.isArticle && onDragStart($event, it.cat)"
+        @dragstart="!it.isApp && !it.isMedia && !it.isArticle && !it.isBook && onDragStart($event, it.cat)"
         @dragover.prevent
         @drop="onDrop($event, it)"
         :title="it.isApp
@@ -105,7 +109,9 @@ function onDrop(e, target) {
             ? `${it.name}(影视分类)· 点击跳到影视区块`
             : (it.isArticle
               ? `${it.name}(文章分类)· 点击跳到文章区块`
-              : (store.isAdmin ? '点击跳转,拖拽可排序' : (it.cat?.description || ''))))"
+              : (it.isBook
+                ? `${it.name}(图书分类)· 点击跳到图书区块`
+                : (store.isAdmin ? '点击跳转,拖拽可排序' : (it.cat?.description || '')))))"
       >
         <span class="ic">
           <img v-if="it.img" :src="it.img" alt="" class="ic-img" referrerpolicy="no-referrer" />

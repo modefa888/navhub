@@ -5,7 +5,7 @@ import mongoose from 'mongoose';
 // deviceKey: mobile=手机, tablet=平板, desktop=电脑(来自 clientInfo.describeClient)
 const wapStatSchema = new mongoose.Schema(
   {
-    kind: { type: String, enum: ['site', 'app', 'media', 'article', 'home'], required: true, index: true }, // 埋点来源:网站 / APP / 影视 / 文章 / 首页
+    kind: { type: String, enum: ['site', 'app', 'media', 'article', 'book', 'home'], required: true, index: true }, // 埋点来源:网站 / APP / 影视 / 文章 / 图书 / 首页
     targetId: { type: mongoose.Schema.Types.ObjectId, default: null, index: true }, // 站点或 APP 的 id(首页无具体目标,为 null)
     targetName: { type: String, default: '', trim: true, maxlength: 60 }, // 冗余存名称,方便聚合展示
     action: { type: String, enum: ['view', 'click', 'like', 'visit'], required: true, index: true }, // 浏览 / 点击 / 点赞 / 首页访问
