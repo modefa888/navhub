@@ -37,6 +37,7 @@ const RESOURCES = {
   'comment-settings': { key: 'comment-settings', label: '评论设置', icon: '⚙️' },
   auth: { key: 'auth', label: '账号', icon: '🔑' },
   'wap-stats': { key: 'wap-stats', label: 'WAP 统计', icon: '📊' },
+  imagebed: { key: 'imagebed', label: '图床', icon: '🖼️' },
 };
 
 function resolveTarget(pathname) {

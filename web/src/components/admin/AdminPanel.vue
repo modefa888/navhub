@@ -13,6 +13,7 @@ import SiteCard from '../sites/SiteCard.vue';
 import AppCard from '../apps/AppCard.vue';
 import MediaAdmin from './MediaAdmin.vue';
 import ArticleAdmin from './ArticleAdmin.vue';
+import ImageBedAdmin from './ImageBedAdmin.vue';
 import TagInput from '../common/TagInput.vue';
 import { marked } from 'marked';
 import { api, getToken } from '../../api.js';
@@ -25,7 +26,7 @@ const emit = defineEmits(['close']);
 const props = defineProps({ page: { type: Boolean, default: false } });
 // 当前模块:写入 localStorage,刷新 /settings 后自动恢复到上次打开的模块(如 APP)
 const ADMIN_TAB_KEY = 'navhub_admin_tab';
-const VALID_TABS = ['sites', 'cats', 'ads', 'apps', 'media', 'articles', 'comments', 'import', 'log', 'dash', 'wap', 'account'];
+const VALID_TABS = ['sites', 'cats', 'ads', 'apps', 'media', 'articles', 'comments', 'import', 'log', 'dash', 'wap', 'account', 'images'];
 function readSavedTab() {
   try {
     const saved = localStorage.getItem(ADMIN_TAB_KEY);
@@ -39,6 +40,7 @@ watch(tab, (v) => {
 const filterCat = ref('');
 const mediaAdminRef = ref(null);
 const articleAdminRef = ref(null);
+const imageBedRef = ref(null);
 
 // 评论管理
 const comments = ref([]);
@@ -85,6 +87,7 @@ watch(tab, (v) => {
   if (v === 'wap') loadWapStats();
   if (v === 'media') mediaAdminRef.value?.load();
   if (v === 'articles') articleAdminRef.value?.load();
+  if (v === 'images') imageBedRef.value?.load();
 });
 async function deleteComment(c) {
   if (!(await confirmRef.value.confirm({
@@ -4243,6 +4246,7 @@ onMounted(() => {
   else if (v === 'wap') loadWapStats();
   else if (v === 'media') nextTick(() => mediaAdminRef.value?.load());
   else if (v === 'articles') nextTick(() => articleAdminRef.value?.load());
+  else if (v === 'images') nextTick(() => imageBedRef.value?.load());
   else if (v === 'ads' && !adsLoaded.value) { adsLoaded.value = true; loadAds(); }
   else if (v === 'apps' && !appsLoaded.value) { appsLoaded.value = true; loadApps(); }
   else if (v === 'cats') { syncSubcats(); syncAppSubcats(); syncMediaSubcats(); syncArticleSubcats(); }
@@ -4260,7 +4264,7 @@ defineExpose({ openAddSite });
       </div>
 
       <div class="tabs">
-        <button v-for="t in [['sites','网站'],['cats','分类'],['ads','广告'],['apps','APP'],['media','影视'],['articles','文章'],['comments','评论'],['import','导入'],['log','记录'],['dash','统计'],['wap','WAP'],['account','账号']]" :key="t[0]"
+        <button v-for="t in [['sites','网站'],['cats','分类'],['ads','广告'],['apps','APP'],['media','影视'],['articles','文章'],['comments','评论'],['import','导入'],['log','记录'],['dash','统计'],['wap','WAP'],['account','账号'],['images','图床']]" :key="t[0]"
           class="tab" :class="{ active: tab === t[0] }" @click="tab = t[0]">{{ t[1] }}</button>
       </div>
 
@@ -4654,6 +4658,11 @@ defineExpose({ openAddSite });
       <!-- 文章 -->
       <div v-if="tab === 'articles'" class="pane">
         <ArticleAdmin ref="articleAdminRef" />
+      </div>
+
+      <!-- 图床 -->
+      <div v-if="tab === 'images'" class="pane">
+        <ImageBedAdmin ref="imageBedRef" />
       </div>
 
       <!-- 评论管理 -->
@@ -6967,9 +6976,9 @@ h3 { margin: 0; }
   cursor: pointer; transition: color 0.2s, background 0.2s, border-color 0.2s;
 }
 .tab.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
-/* 窄屏:10 个标签用 5 列 2 行网格,中文横排不折行 */
+/* 窄屏:13 个标签用 7 列 2 行网格,中文横排不折行 */
 @media (max-width: 720px) {
-  .tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 12px 0 14px; }
+  .tabs { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin: 12px 0 14px; }
   .tab { width: 100%; padding: 8px 2px; font-size: 12.5px; border-radius: 9px; }
 }
 /* 广告列表的主页/详情页子标签 */

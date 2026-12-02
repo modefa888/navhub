@@ -73,6 +73,15 @@ export const api = {
   uploadScreenshot: (dataUrl) => request('/api/sites/upload-screenshot', { method: 'POST', body: { data: dataUrl } }),
   fetchMeta: (url) => request(`/api/sites/fetch-meta?url=${encodeURIComponent(url)}`),
 
+  // 图床:免费直链上传与历史管理
+  imagebedProviders: () => request('/api/imagebed/providers'),
+  imagebedList: () => request('/api/imagebed/list'),
+  imagebedUpload: (dataUrl, provider, name = '', expiry = '1d') =>
+    request('/api/imagebed/upload', { method: 'POST', body: { data: dataUrl, provider, name, expiry } }),
+  imagebedDelete: (id) => request(`/api/imagebed/${id}`, { method: 'DELETE' }),
+  imagebedTest: (provider, proxy) => request('/api/imagebed/test', { method: 'POST', body: { provider, proxy } }),
+  saveImagebedConfigs: (items) => request('/api/imagebed/configs', { method: 'PUT', body: { items } }),
+
   ads: (all = false) => request(all ? '/api/ads/all' : '/api/ads'),
   createAd: (body) => request('/api/ads', { method: 'POST', body }),
   updateAd: (id, body) => request(`/api/ads/${id}`, { method: 'PUT', body }),
