@@ -17,6 +17,7 @@ import AppDetailPage from './pages/AppDetailPage.vue';
 import MediaDetailPage from './pages/MediaDetailPage.vue';
 import ArticleDetailPage from './pages/ArticleDetailPage.vue';
 import BookDetailPage from './pages/BookDetailPage.vue';
+import PhotoDetailPage from './pages/PhotoDetailPage.vue';
 import CategoryDetailPage from './pages/CategoryDetailPage.vue';
 import CustomPageView from './pages/CustomPageView.vue';
 import { parseCategoryRoute } from './utils/categoryRoute.js';
@@ -55,7 +56,7 @@ const route = ref(location.pathname + location.search);
 window.addEventListener('popstate', () => (route.value = location.pathname + location.search));
 const pathOnly = computed(() => route.value.split('?')[0]);
 // 详情页链接但找不到对应内容:显示友好提示,不再静默回退到首页
-const isDetailRoute = computed(() => /^\/(site|app|media|movie|article|book|category)\//.test(pathOnly.value));
+const isDetailRoute = computed(() => /^\/(site|app|media|movie|article|book|photo|category)\//.test(pathOnly.value));
 
 // 分类路由但分类名无效(如脏 URL /category/app/[object PointerEvent]):直接回首页,不展示空分类页
 watch(
@@ -188,6 +189,11 @@ const detailBook = computed(() => {
   if (!m) return null;
   return store.books.find((x) => x._id === m[1]) || null;
 });
+const detailPhoto = computed(() => {
+  const m = route.value.match(/^\/photo\/([a-f0-9]{24})$/i);
+  if (!m) return null;
+  return store.photos.find((x) => x._id === m[1]) || null;
+});
 // 自定义页面：/p/<slug>，由页面组件自己按 slug 拉取数据
 const customPageSlug = computed(() => {
   const m = pathOnly.value.match(/^\/p\/([^/]+)$/);
@@ -202,6 +208,7 @@ const categoryLoading = computed(() => {
   if (c.type === 'media') return store.mediasLoading;
   if (c.type === 'article') return store.articlesLoading;
   if (c.type === 'book') return store.booksLoading;
+  if (c.type === 'photo') return store.photosLoading;
   return store.loading;
 });
 </script>
@@ -229,6 +236,7 @@ const categoryLoading = computed(() => {
         || (/^\/(media|movie)\//.test(pathOnly) && store.mediasLoading && !detailMedia)
         || (pathOnly.startsWith('/article/') && store.articlesLoading && !detailArticle)
         || (pathOnly.startsWith('/book/') && store.booksLoading && !detailBook)
+        || (pathOnly.startsWith('/photo/') && store.photosLoading && !detailPhoto)
         || categoryLoading"
     />
     <SiteDetailPage v-else-if="detailSite" :site="detailSite" />
@@ -236,6 +244,7 @@ const categoryLoading = computed(() => {
     <MediaDetailPage v-else-if="detailMedia" :media="detailMedia" />
     <ArticleDetailPage v-else-if="detailArticle" :article="detailArticle" />
     <BookDetailPage v-else-if="detailBook" :book="detailBook" />
+    <PhotoDetailPage v-else-if="detailPhoto" :photo="detailPhoto" />
     <CategoryDetailPage v-else-if="categoryRoute" :type="categoryRoute.type" :name="categoryRoute.name" :sub="categoryRoute.sub" />
     <CustomPageView v-else-if="customPageSlug" :slug="customPageSlug" />
     <SettingsPage v-else-if="pathOnly === '/settings'" :route-path="route" />

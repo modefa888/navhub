@@ -378,7 +378,6 @@ watch(
     <section v-if="section === 'details' && detailsHtml" class="details-block">
       <header class="sec-head">
         <h2>应用详情</h2>
-        <span class="md-badge">Markdown</span>
       </header>
       <div class="md-body" v-html="detailsHtml"></div>
     </section>
@@ -584,10 +583,6 @@ h1 { margin: 0; font-size: 22px; }
   box-shadow: var(--shadow); backdrop-filter: blur(8px);
 }
 .details-block .sec-head { margin-bottom: 10px; }
-.md-badge {
-  font-size: 11px; padding: 2px 8px; border-radius: 6px;
-  background: var(--accent-soft); color: var(--accent);
-}
 .details-block :deep(.md-body) { font-size: 13.5px; line-height: 1.8; color: var(--text); }
 .details-block :deep(.md-body > :first-child) { margin-top: 0; }
 .details-block :deep(.md-body > :last-child) { margin-bottom: 0; }

@@ -19,6 +19,9 @@ import ArticleSubcategory from '../models/articles/ArticleSubcategory.js';
 import Book from '../models/books/Book.js';
 import BookCategory from '../models/books/BookCategory.js';
 import BookSubcategory from '../models/books/BookSubcategory.js';
+import Photo from '../models/photos/Photo.js';
+import PhotoCategory from '../models/photos/PhotoCategory.js';
+import PhotoSubcategory from '../models/photos/PhotoSubcategory.js';
 import CustomPage from '../models/customPages/CustomPage.js';
 
 // 操作日志的「详细内容」:修改前后取快照做字段级对比,生成
@@ -107,6 +110,8 @@ const GENERIC_FIELD_LABELS = {
   netdiskLinks: '网盘链接', orientation: '截图方向', year: '年份', area: '地区',
   director: '导演', actors: '主演', rating: '评分', episode: '集数',
   episodes: '剧集', hot: '热度', heat: '热度', recommand: '推荐',
+  covers: '轮播图', images: '写真图集', publishDate: '发布日期', model: '出镜人物',
+  location: '拍摄地点', usePlayer: '内置播放', useGlobalSections: '全站排序',
 };
 // 这些字段不参与回撤:计数/时间戳由路由自己维护,写回旧值会破坏统计
 const REVERT_SKIP_FIELDS = new Set([
@@ -153,6 +158,9 @@ const DOC_SOURCES = [
   { re: new RegExp(`^/api/books/${ID}$`), target: 'book', model: Book },
   { re: new RegExp(`^/api/book-categories/${ID}$`), target: 'book-category', model: BookCategory },
   { re: new RegExp(`^/api/book-subcategories/${ID}$`), target: 'book-subcategory', model: BookSubcategory },
+  { re: new RegExp(`^/api/photos/${ID}$`), target: 'photo', model: Photo },
+  { re: new RegExp(`^/api/photo-categories/${ID}$`), target: 'photo-category', model: PhotoCategory },
+  { re: new RegExp(`^/api/photo-subcategories/${ID}$`), target: 'photo-subcategory', model: PhotoSubcategory },
   { re: new RegExp(`^/api/custom-pages/${ID}$`), target: 'custom-pages', model: CustomPage },
   { re: new RegExp(`^/api/comments/${ID}(?:/status)?$`), target: 'comment', model: Comment },
 ];

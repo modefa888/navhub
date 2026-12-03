@@ -42,6 +42,7 @@ const POSTER_KINDS = {
   media: { emoji: '🎬', defaultCat: '', hasRating: true, hasType: true },
   article: { emoji: '📰', defaultCat: '文章', hasRating: false, hasType: false },
   book: { emoji: '📚', defaultCat: '图书', hasRating: false, hasType: false },
+  photo: { emoji: '📷', defaultCat: '写真', hasRating: false, hasType: false },
 };
 const isPoster = computed(() => props.kind in POSTER_KINDS);
 const poster = computed(() => POSTER_KINDS[props.kind] || POSTER_KINDS.article);
@@ -53,6 +54,7 @@ const rootClass = computed(() => {
     case 'media': return ['media-card', 'ad-media-card', 'ad-kind-poster', 'ad-kind-media'];
     case 'article': return ['article-card', 'ad-article-card', 'ad-kind-poster', 'ad-kind-article'];
     case 'book': return ['book-card', 'ad-book-card', 'ad-kind-poster', 'ad-kind-book'];
+    case 'photo': return ['photo-card', 'ad-photo-card', 'ad-kind-poster', 'ad-kind-photo'];
     default: return ['card', 'ad-card', 'ad-kind-site'];
   }
 });

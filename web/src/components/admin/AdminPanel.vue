@@ -17,6 +17,7 @@ import AppCard from '../apps/AppCard.vue';
 import MediaAdmin from './MediaAdmin.vue';
 import ArticleAdmin from './ArticleAdmin.vue';
 import BookAdmin from './BookAdmin.vue';
+import PhotoAdmin from './PhotoAdmin.vue';
 import CustomPageAdmin from './CustomPageAdmin.vue';
 import ImageBedAdmin from './ImageBedAdmin.vue';
 import TagInput from '../common/TagInput.vue';
@@ -31,7 +32,7 @@ const emit = defineEmits(['close']);
 const props = defineProps({ page: { type: Boolean, default: false } });
 // 当前模块:写入 localStorage,刷新 /settings 后自动恢复到上次打开的模块(如 APP)
 const ADMIN_TAB_KEY = 'navhub_admin_tab';
-const VALID_TABS = ['sites', 'cats', 'ads', 'apps', 'media', 'articles', 'books', 'pages', 'comments', 'import', 'log', 'dash', 'wap', 'account', 'images'];
+const VALID_TABS = ['sites', 'cats', 'ads', 'apps', 'media', 'articles', 'books', 'photos', 'pages', 'comments', 'import', 'log', 'dash', 'wap', 'account', 'images'];
 function readSavedTab() {
   try {
     const saved = localStorage.getItem(ADMIN_TAB_KEY);
@@ -46,6 +47,7 @@ const filterCat = ref('');
 const mediaAdminRef = ref(null);
 const articleAdminRef = ref(null);
 const bookAdminRef = ref(null);
+const photoAdminRef = ref(null);
 const imageBedRef = ref(null);
 
 // 评论管理
@@ -56,7 +58,7 @@ const cmEnvOpen = ref({});
 const CM_DEVICE_ICON = { desktop: '💻', mobile: '📱', tablet: '💻', bot: '🤖', unknown: '❔' };
 const cmDeviceIcon = (c) => CM_DEVICE_ICON[c.deviceKey] || '💻';
 // 评论所属目标类型展示名（含自定义页面）
-const COMMENT_TARGET_LABEL = { site: '网站', app: 'APP', media: '影视', article: '文章', book: '图书', customPage: '自定义页面' };
+const COMMENT_TARGET_LABEL = { site: '网站', app: 'APP', media: '影视', article: '文章', book: '图书', photo: '写真', customPage: '自定义页面' };
 // 「已恢复显示」的悬浮提示:什么时候、被谁重新放出来的
 function cmRestoredTitle(c) {
   const t = c.restoredAt ? new Date(c.restoredAt).toLocaleString('zh-CN', { hour12: false }) : '';
@@ -96,6 +98,7 @@ watch(tab, (v) => {
   if (v === 'media') mediaAdminRef.value?.load();
   if (v === 'articles') articleAdminRef.value?.load();
   if (v === 'books') bookAdminRef.value?.load();
+  if (v === 'photos') photoAdminRef.value?.load();
   if (v === 'images') imageBedRef.value?.load();
 });
 async function deleteComment(c) {
@@ -336,7 +339,7 @@ function onBackdrop() {
 }
 
 /* ===== 数据备份(JSON):网站 / APP / 影视 / 广告 的导出与导入 ===== */
-const KIND_LABEL = { sites: '网站', apps: 'APP', media: '影视', articles: '文章', books: '图书', customPages: '自定义页面', ads: '广告' };
+const KIND_LABEL = { sites: '网站', apps: 'APP', media: '影视', articles: '文章', books: '图书', photos: '写真', customPages: '自定义页面', ads: '广告' };
 const jsonModeOptions = [
   { value: 'merge', label: '合并模式(跳过已存在)' },
   { value: 'replace', label: '覆盖模式(清空后导入)' },
@@ -353,6 +356,7 @@ const EXPORT_META = {
   media: { label: '影视分享数据', icon: '🎬', desc: '影视条目、分类、海报与分享链接' },
   articles: { label: '文章数据', icon: '📰', desc: '文章、分类、封面与正文' },
   books: { label: '图书数据', icon: '📚', desc: '图书、分类、封面与元数据' },
+  photos: { label: '写真数据', icon: '📷', desc: '写真、分类、图集与拍摄信息' },
   customPages: { label: '自定义页面数据', icon: '🧩', desc: '页面路径、区块顺序与各块填写的数据' },
   ads: { label: '广告数据', icon: '📣', desc: '广告位、投放内容与排序' },
 };
@@ -500,9 +504,10 @@ function confirmExportDownload() {
 
 // 从导出文件结构自动识别数据类型
 function detectJsonKind(items, declared) {
-  if (['sites', 'apps', 'media', 'articles', 'books', 'customPages', 'ads'].includes(declared)) return declared;
+  if (['sites', 'apps', 'media', 'articles', 'books', 'photos', 'customPages', 'ads'].includes(declared)) return declared;
   const s = items[0] || {};
   if ('slug' in s && 'blocks' in s) return 'customPages';
+  if ('images' in s || 'location' in s || 'model' in s) return 'photos';
   if ('isbn' in s || 'translator' in s || 'publisher' in s) return 'books';
   if ('cover' in s && 'details' in s && !('poster' in s) && !('backdrop' in s)) return 'articles';
   if ('poster' in s || 'backdrop' in s || 'links' in s || 'cast' in s) return 'media';
@@ -819,6 +824,10 @@ async function saveOrder(ctx) {
         .filter((x) => x.type === 'bookcat')
         .map((x) => x.meta?._id)
         .filter(Boolean);
+      const photoCatIds = homeSections.value
+        .filter((x) => x.type === 'photocat')
+        .map((x) => x.meta?._id)
+        .filter(Boolean);
       const catById = new Map(store.categories.map((c) => [c._id, c]));
       store.categories = catIds.map((id) => catById.get(id)).filter(Boolean);
       const appById = new Map(store.appCategories.map((c) => [c._id, c]));
@@ -829,6 +838,8 @@ async function saveOrder(ctx) {
       store.articleCategories = articleCatIds.map((id) => articleById.get(id)).filter(Boolean);
       const bookById = new Map(store.bookCategories.map((c) => [c._id, c]));
       store.bookCategories = bookCatIds.map((id) => bookById.get(id)).filter(Boolean);
+      const photoById = new Map(store.photoCategories.map((c) => [c._id, c]));
+      store.photoCategories = photoCatIds.map((id) => photoById.get(id)).filter(Boolean);
       await Promise.all([
         api.reorderCategories(catIds.map((id, i) => ({ _id: id, order: i }))).catch(() => {}),
         appCatIds.length
@@ -842,6 +853,9 @@ async function saveOrder(ctx) {
           : Promise.resolve(),
         bookCatIds.length
           ? api.reorderBookCategories(bookCatIds.map((id, i) => ({ _id: id, order: i }))).catch(() => {})
+          : Promise.resolve(),
+        photoCatIds.length
+          ? api.reorderPhotoCategories(photoCatIds.map((id, i) => ({ _id: id, order: i }))).catch(() => {})
           : Promise.resolve(),
       ]);
       showToast('首页区块顺序已保存');
@@ -1689,6 +1703,7 @@ watch(tab, (t) => {
     syncMediaSubcats();
     syncArticleSubcats();
     syncBookSubcats();
+    syncPhotoSubcats();
   }
 });
 
@@ -1747,6 +1762,7 @@ const adCardCatOptions = computed(() => {
   store.mediaCategories.forEach((c) => out.push({ value: c.name, label: `🎬 影视 · ${c.name}` }));
   store.articleCategories.forEach((c) => out.push({ value: c.name, label: `📰 文章 · ${c.name}` }));
   store.bookCategories.forEach((c) => out.push({ value: c.name, label: `📚 图书 · ${c.name}` }));
+  store.photoCategories.forEach((c) => out.push({ value: c.name, label: `📷 写真 · ${c.name}` }));
   return [...new Map(out.map((o) => [o.value, o])).values()];
 });
 // 当前目标分类所属模块,决定后台预览用哪种卡片外观
@@ -1757,6 +1773,7 @@ const adCardPreviewKind = computed(() => {
   if (store.mediaCategories.some((c) => c.name === n)) return 'media';
   if (store.articleCategories.some((c) => c.name === n)) return 'article';
   if (store.bookCategories.some((c) => c.name === n)) return 'book';
+  if (store.photoCategories.some((c) => c.name === n)) return 'photo';
   return 'app';
 });
 // 页面切换:保留仍在当前页的广告位,否则落到该页第一个位置
@@ -3480,6 +3497,173 @@ async function removeBookSub(sub, cat) {
   }
 }
 
+
+/* ===== 写真分类管理(与网站 / APP / 影视 / 文章分类独立) ===== */
+const photoCatModalOpen = ref(false);
+const photoCatIconUploading = ref(false);
+const photoCatForm = reactive({ _id: '', name: '', emoji: '📷', description: '', icon: '' });
+function photoCountOf(name) {
+  return store.photos.filter((b) => b.category === name).length;
+}
+function openAddPhotoCat() {
+  Object.assign(photoCatForm, { _id: '', name: '', emoji: '📷', description: '', icon: '' });
+  photoCatModalOpen.value = true;
+}
+function openEditPhotoCat(c) {
+  Object.assign(photoCatForm, {
+    _id: c._id, name: c.name, emoji: c.emoji || '📷', description: c.description || '', icon: c.icon || '',
+  });
+  photoCatModalOpen.value = true;
+}
+async function onPickPhotoCatIcon(e) {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  if (!/^image\//i.test(file.type)) return showToast('请选择图片文件');
+  if (file.size > 4 * 1024 * 1024) return showToast('图片不能超过 4MB');
+  photoCatIconUploading.value = true;
+  try {
+    const r = await api.uploadScreenshot(await fileToDataUrl(file));
+    photoCatForm.icon = r.url;
+    showToast('图标已上传');
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    photoCatIconUploading.value = false;
+  }
+}
+async function savePhotoCat() {
+  const name = photoCatForm.name.trim();
+  if (!name) return showToast('请填写写真分类名称');
+  const payload = {
+    name, emoji: photoCatForm.emoji.trim() || '📷',
+    description: photoCatForm.description.trim(), icon: photoCatForm.icon.trim(),
+  };
+  try {
+    if (photoCatForm._id) {
+      const old = store.photoCategories.find((x) => x._id === photoCatForm._id);
+      const updated = await api.updatePhotoCategory(photoCatForm._id, payload);
+      const i = store.photoCategories.findIndex((x) => x._id === updated._id);
+      if (i !== -1) store.photoCategories[i] = updated;
+      if (old && old.name !== updated.name) {
+        store.photos.forEach((b) => { if (b.category === old.name) b.category = updated.name; });
+      }
+    } else {
+      const created = await api.createPhotoCategory(payload);
+      store.photoCategories.push(created);
+    }
+    photoCatModalOpen.value = false;
+    showToast('已保存');
+  } catch (e) {
+    showToast(e.status === 404 ? '写真分类接口未生效,请重启 Node 服务后再试' : e.message);
+  }
+}
+async function removePhotoCat(c) {
+  if (!c._id) return showToast('该分类还没登记到目录,先点「登记/改名」保存一次即可管理');
+  if (!(await confirmRef.value.confirm({
+    title: '删除写真分类',
+    message: `删除「${c.name}」后,该分类下的 ${photoCountOf(c.name)} 张写真会变为未分类(写真本身保留)。确定吗?`,
+    confirmText: '删除', danger: true,
+  }))) return;
+  try {
+    await api.deletePhotoCategory(c._id);
+    store.photoCategories = store.photoCategories.filter((x) => x._id !== c._id);
+    store.photos.forEach((b) => { if (b.category === c.name) b.category = ''; });
+    showToast('已删除');
+  } catch (e) {
+    showToast(e.status === 404 ? '写真分类接口未生效,请重启 Node 服务后再试' : e.message);
+  }
+}
+
+/* ===== 写真二级分类管理 ===== */
+const photoSubModalOpen = ref(false);
+const photoSubForm = reactive({ _id: '', name: '', categoryId: '', categoryName: '' });
+function photoCatOfName(name) {
+  return store.photoCategories.find((c) => c.name === name);
+}
+function photoSubPills(cat) {
+  const list = cat._id
+    ? store.photoSubcats.filter((s) => String(s.category?._id || s.category) === String(cat._id)).map((s) => ({ ...s }))
+    : [];
+  const names = new Set(list.map((s) => s.name));
+  store.photos.filter((b) => b.category === cat.name).forEach((b) => {
+    const n = String(b.subcategory || '').trim();
+    if (!n || names.has(n)) return;
+    names.add(n);
+    list.push({ _id: '', name: n, virtual: true });
+  });
+  return list;
+}
+let photoSubSynced = false;
+async function syncPhotoSubcats() {
+  if (!store.isAdmin || photoSubSynced || !store.photoCategories.length) return;
+  photoSubSynced = true;
+  for (const cat of store.photoCategories) {
+    const existing = new Set(
+      store.photoSubcats.filter((s) => String(s.category?._id || s.category) === String(cat._id)).map((s) => s.name)
+    );
+    const used = [...new Set(store.photos.filter((b) => b.category === cat.name).map((b) => b.subcategory).filter(Boolean))];
+    for (const name of used) {
+      if (existing.has(name)) continue;
+      try {
+        store.photoSubcats.push(await api.createPhotoSubcategory({ name, category: cat._id }));
+      } catch { /* 已存在或接口未就绪 */ }
+    }
+  }
+}
+function openAddPhotoSub(cat) {
+  if (!cat._id) return showToast('请先登记该写真分类(点「登记/改名」)后再添加二级分类');
+  Object.assign(photoSubForm, { _id: '', name: '', categoryId: String(cat._id), categoryName: cat.name });
+  photoSubModalOpen.value = true;
+}
+function openEditPhotoSub(sub, cat) {
+  if (!sub._id) return showToast('该二级分类还没登记到目录,请重启 Node 服务后会自动登记');
+  Object.assign(photoSubForm, { _id: sub._id, name: sub.name, categoryId: String(sub.category), categoryName: cat.name });
+  photoSubModalOpen.value = true;
+}
+async function savePhotoSub() {
+  const name = photoSubForm.name.trim();
+  if (!name) return showToast('请填写二级分类名称');
+  try {
+    if (photoSubForm._id) {
+      const old = store.photoSubcats.find((x) => x._id === photoSubForm._id);
+      const updated = await api.updatePhotoSubcategory(photoSubForm._id, { name });
+      const i = store.photoSubcats.findIndex((x) => x._id === updated._id);
+      if (i !== -1) store.photoSubcats[i] = updated;
+      if (old && old.name !== updated.name) {
+        const patch = { subcategory: updated.name };
+        store.photos.forEach((b) => {
+          if (b.category === photoSubForm.categoryName && b.subcategory === old.name) Object.assign(b, patch);
+        });
+      }
+    } else {
+      const created = await api.createPhotoSubcategory({ name, category: photoSubForm.categoryId });
+      store.photoSubcats.push(created);
+    }
+    photoSubModalOpen.value = false;
+    showToast('已保存');
+  } catch (e) {
+    showToast(e.status === 404 ? '写真二级分类接口未生效,请重启 Node 服务后再试' : e.message);
+  }
+}
+async function removePhotoSub(sub, cat) {
+  if (!(await confirmRef.value.confirm({
+    title: '删除写真二级分类',
+    message: `删除「${sub.name}」后,该分类下写真的二级分类会被清空(写真本身保留)。确定吗?`,
+    confirmText: '删除', danger: true,
+  }))) return;
+  try {
+    await api.deletePhotoSubcategory(sub._id);
+    store.photoSubcats = store.photoSubcats.filter((x) => x._id !== sub._id);
+    store.photos.forEach((b) => {
+      if (b.category === cat.name && b.subcategory === sub.name) b.subcategory = '';
+    });
+    showToast('已删除');
+  } catch (e) {
+    showToast(e.status === 404 ? '写真二级分类接口未生效,请重启 Node 服务后再试' : e.message);
+  }
+}
+
 /* ===== 书签导入:先在本地解析预览,二次确认后才写入数据库 ===== */
 const importView = ref('bookmark');  // bookmark | backup,导入面板内的子标签
 const importing = ref(false);
@@ -3869,6 +4053,9 @@ const LOG_TARGET_META = {
   book: { label: '图书', icon: '📚' },
   'book-category': { label: '图书分类', icon: '📚' },
   'book-subcategory': { label: '图书二级分类', icon: '🏷️' },
+  photo: { label: '写真', icon: '📷' },
+  'photo-category': { label: '写真分类', icon: '📷' },
+  'photo-subcategory': { label: '写真二级分类', icon: '🏷️' },
   'custom-pages': { label: '自定义页面', icon: '📄' },
   'custom-page': { label: '自定义页面', icon: '📄' },
   comment: { label: '评论', icon: '💬' },
@@ -3887,6 +4074,7 @@ const LOG_TARGET_TONE = {
   'media-category': 'cyan', 'media-subcategory': 'cyan', article: 'emerald',
   'article-category': 'emerald', 'article-subcategory': 'emerald', book: 'orange',
   'book-category': 'orange', 'book-subcategory': 'orange',
+  photo: 'pink', 'photo-category': 'pink', 'photo-subcategory': 'pink',
   'custom-pages': 'indigo', 'custom-page': 'indigo', comment: 'sky',
   import: 'indigo', layout: 'teal', 'comment-settings': 'slate', auth: 'slate',
   'wap-stats': 'teal', imagebed: 'pink',
@@ -3900,6 +4088,7 @@ const LOG_FILTERS = [
   { value: 'media', label: '影视', icon: '🎬', tone: 'cyan' },
   { value: 'article', label: '文章', icon: '📰', tone: 'emerald' },
   { value: 'book', label: '图书', icon: '📚', tone: 'orange' },
+  { value: 'photo', label: '写真', icon: '📷', tone: 'pink' },
   { value: 'custom-pages', label: '页面', icon: '📄', tone: 'indigo' },
   { value: 'ad', label: '广告', icon: '📢', tone: 'rose' },
   { value: 'comment', label: '评论', icon: '💬', tone: 'sky' },
@@ -4079,7 +4268,7 @@ function setLogDate(value) {
 }
 
 const REVERTABLE_TARGET = new Set([
-  'site', 'category', 'subcategory', 'ad', 'app', 'app-category', 'app-subcategory',
+  'site', 'category', 'subcategory', 'ad', 'app', 'app-category', 'app-subcategory', 'photo',
 ]);
 function canRevert(rec) {
   if (rec.reverted) return false;
@@ -4100,6 +4289,7 @@ const REVERT_DELETE = {
   app: (id) => api.deleteApp(id, true),
   'app-category': (id) => api.deleteAppCategory(id, true),
   'app-subcategory': (id) => api.deleteAppSubcategory(id, true),
+  photo: (id) => api.deletePhoto(id, true),
 };
 
 async function revertOpLog(rec) {
@@ -4185,7 +4375,7 @@ async function onClearOpLogs() {
 const heatOf = (s) => (s.views || 0) + (s.clicks || 0) * 2 + (s.likes || 0) * 5;
 // 五类内容统一汇总:网站 / APP / 影视 / 文章 / 图书
 const dashAllContent = computed(() => [
-  ...store.sites, ...store.apps, ...store.medias, ...store.articles, ...store.books,
+  ...store.sites, ...store.apps, ...store.medias, ...store.articles, ...store.books, ...store.photos,
 ]);
 
 const dashTotal = computed(() => ({
@@ -4200,6 +4390,8 @@ const dashTotal = computed(() => ({
   articleCategories: store.articleCategories.length,
   books: store.books.length,
   bookCategories: store.bookCategories.length,
+  photos: store.photos.length,
+  photoCategories: store.photoCategories.length,
   ads: store.ads.length,
 }));
 const dashViews = computed(() => dashAllContent.value.reduce((n, s) => n + (s.views || 0), 0));
@@ -4263,6 +4455,7 @@ const DASH_CONTENT_KIND = [
   { key: 'media', icon: '🎬' },
   { key: 'article', icon: '📰' },
   { key: 'book', icon: '📚' },
+  { key: 'photo', icon: '📷' },
 ];
 const dashTopSites = computed(() =>
   [
@@ -4271,6 +4464,7 @@ const dashTopSites = computed(() =>
     ...store.medias.map((s) => ({ ...s, _kind: 'media' })),
     ...store.articles.map((s) => ({ ...s, _kind: 'article' })),
     ...store.books.map((s) => ({ ...s, _kind: 'book' })),
+    ...store.photos.map((s) => ({ ...s, _kind: 'photo' })),
   ]
     .map((s) => ({
       name: s.name,
@@ -4412,6 +4606,7 @@ const WAP_KIND_META = {
   app: { label: 'APP', icon: '📱', color: '#22c55e' },
   media: { label: '影视', icon: '🎬', color: '#ef4444' },
   article: { label: '文章', icon: '📰', color: '#14b8a6' },
+  photo: { label: '写真', icon: '📷', color: '#f59e0b' },
   home: { label: '首页', icon: '🏠', color: '#ec4899' },
 };
 // 内容模块访问构成:始终列出全部模块(含 0 次),避免新模块因暂无数据而缺失
@@ -4749,10 +4944,11 @@ onMounted(() => {
   else if (v === 'wap') loadWapStats();
   else if (v === 'media') nextTick(() => mediaAdminRef.value?.load());
   else if (v === 'articles') nextTick(() => articleAdminRef.value?.load());
+  else if (v === 'photos') nextTick(() => photoAdminRef.value?.load());
   else if (v === 'images') nextTick(() => imageBedRef.value?.load());
   else if (v === 'ads' && !adsLoaded.value) { adsLoaded.value = true; loadAds(); }
   else if (v === 'apps' && !appsLoaded.value) { appsLoaded.value = true; loadApps(); }
-  else if (v === 'cats') { syncSubcats(); syncAppSubcats(); syncMediaSubcats(); syncArticleSubcats(); }
+  else if (v === 'cats') { syncSubcats(); syncAppSubcats(); syncMediaSubcats(); syncArticleSubcats(); syncBookSubcats(); syncPhotoSubcats(); }
 });
 
 defineExpose({ openAddSite });
@@ -4767,7 +4963,7 @@ defineExpose({ openAddSite });
       </div>
 
       <div class="tabs">
-        <button v-for="t in [['sites','网站'],['cats','分类'],['ads','广告'],['apps','APP'],['media','影视'],['articles','文章'],['books','图书'],['pages','页面'],['comments','评论'],['import','导入'],['log','记录'],['dash','统计'],['wap','WAP'],['account','账号'],['images','图床']]" :key="t[0]"
+        <button v-for="t in [['sites','网站'],['cats','分类'],['ads','广告'],['apps','APP'],['media','影视'],['articles','文章'],['books','图书'],['photos','写真'],['pages','页面'],['comments','评论'],['import','导入'],['log','记录'],['dash','统计'],['wap','WAP'],['account','账号'],['images','图床']]" :key="t[0]"
           class="tab" :class="{ active: tab === t[0] }" @click="tab = t[0]">{{ t[1] }}</button>
       </div>
 
@@ -4832,6 +5028,7 @@ defineExpose({ openAddSite });
             网站 + APP + 影视 + 文章 + 图书分类混排,拖拽 ⋮⋮ 决定首页区块顺序
           </span>
           <button class="btn" @click="openAddBookCat()">＋ 添加图书分类</button>
+          <button class="btn" @click="openAddPhotoCat()">＋ 添加写真分类</button>
           <button class="btn" @click="openAddArticleCat()">＋ 添加文章分类</button>
           <button class="btn" @click="openAddMediaCat()">＋ 添加影视分类</button>
           <button class="btn primary bar-add" @click="openAddCat()">＋ 添加分类</button>
@@ -4839,7 +5036,7 @@ defineExpose({ openAddSite });
         <div class="pane-body">
           <div class="list">
             <template v-for="s in homeSections" :key="s.key">
-              <div class="item" :class="[s.type === 'cat' ? 'cat-item' : (s.type === 'mediacat' ? 'media-cat-item' : s.type === 'articlecat' ? 'article-cat-item' : s.type === 'bookcat' ? 'book-cat-item' : 'app-cat-item'), { dragging: draggingId === s.key }]"
+              <div class="item" :class="[s.type === 'cat' ? 'cat-item' : (s.type === 'mediacat' ? 'media-cat-item' : s.type === 'articlecat' ? 'article-cat-item' : s.type === 'bookcat' ? 'book-cat-item' : s.type === 'photocat' ? 'photo-cat-item' : 'app-cat-item'), { dragging: draggingId === s.key }]"
                 data-drag-kind="layout" :data-drag-id="s.key"
                 @pointerdown="onRowPointerDown($event, 'layout', { _id: s.key })"
               >
@@ -4851,7 +5048,7 @@ defineExpose({ openAddSite });
                   </template>
                   <template v-else>
                     <img v-if="s.meta.icon" :src="s.meta.icon" alt="" referrerpolicy="no-referrer" />
-                    <template v-else>{{ s.meta.emoji || (s.type === 'mediacat' ? '🎬' : s.type === 'articlecat' ? '📰' : s.type === 'bookcat' ? '📚' : '📱') }}</template>
+                    <template v-else>{{ s.meta.emoji || (s.type === 'mediacat' ? '🎬' : s.type === 'articlecat' ? '📰' : s.type === 'bookcat' ? '📚' : s.type === 'photocat' ? '📷' : '📱') }}</template>
                   </template>
                 </span>
                 <div class="meta">
@@ -4867,20 +5064,23 @@ defineExpose({ openAddSite });
                     <template v-else-if="s.type === 'bookcat'">
                       {{ bookCountOf(s.name) }} 本图书<template v-if="s.meta.description"> · {{ s.meta.description }}</template>
                     </template>
+                    <template v-else-if="s.type === 'photocat'">
+                      {{ photoCountOf(s.name) }} 组写真<template v-if="s.meta.description"> · {{ s.meta.description }}</template>
+                    </template>
                     <template v-else>
                       {{ appCountOf(s.name) }} 个 APP<template v-if="s.meta.description"> · {{ s.meta.description }}</template>
                     </template>
                   </span>
                 </div>
                 <span class="cnt-badge">
-                  {{ s.type === 'cat' ? `${s.cat.siteCount || 0} 个网站` : (s.type === 'mediacat' ? '影视分类' : s.type === 'articlecat' ? '文章分类' : s.type === 'bookcat' ? '图书分类' : 'APP 分类') }}
+                  {{ s.type === 'cat' ? '网站分类' : (s.type === 'mediacat' ? '影视分类' : s.type === 'articlecat' ? '文章分类' : s.type === 'bookcat' ? '图书分类' : s.type === 'photocat' ? '写真分类' : 'APP 分类') }}
                 </span>
                 <div class="ops">
-                  <button class="btn small" @click="s.type === 'cat' ? openEditCat(s.cat) : (s.type === 'mediacat' ? openEditMediaCat(s.meta) : s.type === 'articlecat' ? openEditArticleCat(s.meta) : s.type === 'bookcat' ? openEditBookCat(s.meta) : openEditAppCat(s.meta))">
+                  <button class="btn small" @click="s.type === 'cat' ? openEditCat(s.cat) : (s.type === 'mediacat' ? openEditMediaCat(s.meta) : s.type === 'articlecat' ? openEditArticleCat(s.meta) : s.type === 'bookcat' ? openEditBookCat(s.meta) : s.type === 'photocat' ? openEditPhotoCat(s.meta) : openEditAppCat(s.meta))">
                     {{ s.type === 'cat' ? '编辑' : (s.meta._id ? '编辑' : '登记/改名') }}
                   </button>
                   <button v-if="s.type === 'cat' || s.meta._id" class="btn small danger"
-                    @click="s.type === 'cat' ? removeCat(s.cat) : (s.type === 'mediacat' ? removeMediaCat(s.meta) : s.type === 'articlecat' ? removeArticleCat(s.meta) : s.type === 'bookcat' ? removeBookCat(s.meta) : removeAppCat(s.meta))">删除</button>
+                    @click="s.type === 'cat' ? removeCat(s.cat) : (s.type === 'mediacat' ? removeMediaCat(s.meta) : s.type === 'articlecat' ? removeArticleCat(s.meta) : s.type === 'bookcat' ? removeBookCat(s.meta) : s.type === 'photocat' ? removePhotoCat(s.meta) : removeAppCat(s.meta))">删除</button>
                 </div>
               </div>
 
@@ -4928,6 +5128,17 @@ defineExpose({ openAddSite });
                     {{ sub.name }}<i v-if="!sub.virtual" class="x" title="删除该二级分类" @click.stop="removeBookSub(sub, s.meta)">×</i>
                   </button>
                   <button class="sub-add" @click="openAddBookSub(s.meta)">＋ 添加二级分类</button>
+                </template>
+                <template v-else-if="s.type === 'photocat'">
+                  <button
+                    v-for="sub in photoSubPills(s.meta)" :key="sub.name" class="sub-pill"
+                    :class="{ virtual: sub.virtual }"
+                    :title="sub.virtual ? '尚未登记到目录(重启服务后自动登记)' : `点击重命名「${sub.name}」`"
+                    @click="openEditPhotoSub(sub, s.meta)"
+                  >
+                    {{ sub.name }}<i v-if="!sub.virtual" class="x" title="删除该二级分类" @click.stop="removePhotoSub(sub, s.meta)">×</i>
+                  </button>
+                  <button class="sub-add" @click="openAddPhotoSub(s.meta)">＋ 添加二级分类</button>
                 </template>
                 <template v-else>
                   <button
@@ -5197,6 +5408,9 @@ defineExpose({ openAddSite });
       <!-- 图书 -->
       <div v-if="tab === 'books'" class="pane">
         <BookAdmin ref="bookAdminRef" />
+      </div>
+      <div v-if="tab === 'photos'" class="pane">
+        <PhotoAdmin ref="photoAdminRef" />
       </div>
 
       <!-- 自定义页面：拖拽公共组件拼装 -->
@@ -6812,6 +7026,8 @@ defineExpose({ openAddSite });
               { value: 'app', label: '📱 APP 卡片' },
               { value: 'media', label: '🎬 影视卡片(可填评分)' },
               { value: 'article', label: '📰 文章卡片' },
+              { value: 'book', label: '📚 图书卡片' },
+              { value: 'photo', label: '📷 写真卡片' },
             ]" />
           </div>
           <div class="field">
@@ -7285,6 +7501,68 @@ defineExpose({ openAddSite });
       <div class="actions">
         <button class="btn" @click="bookSubModalOpen = false">取消</button>
         <button class="btn primary" :disabled="!bookSubForm.name.trim()" @click="saveBookSub">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 写真分类表单模态 -->
+  <div v-if="photoCatModalOpen" class="overlay">
+    <div class="modal">
+      <h3>{{ photoCatForm._id ? '编辑写真分类' : '添加写真分类' }}</h3>
+      <div class="row">
+        <div class="field" style="flex: 0 0 96px">
+          <label>图标</label>
+          <input v-model="photoCatForm.emoji" class="input" maxlength="8" placeholder="📷" />
+        </div>
+        <div class="field" style="flex: 1; min-width: 0">
+          <label>名称</label>
+          <input v-model="photoCatForm.name" class="input" maxlength="30" placeholder="写真分类名称"
+            @keydown.enter="savePhotoCat" />
+        </div>
+      </div>
+      <div class="field">
+        <label>描述(可选)</label>
+        <input v-model="photoCatForm.description" class="input" maxlength="100" placeholder="一句话说明" />
+      </div>
+      <div class="field">
+        <label>图标图片(可选,填了优先显示图片)</label>
+        <div class="row icon-row">
+          <span class="icon-preview" :title="photoCatForm.icon || '未设置'">
+            <img v-if="photoCatForm.icon" :key="photoCatForm.icon" :src="photoCatForm.icon" alt="" referrerpolicy="no-referrer" />
+            <span v-else class="ph">{{ photoCatForm.emoji || '📷' }}</span>
+          </span>
+          <input v-model="photoCatForm.icon" class="input" placeholder="https://…/icon.png" />
+          <label class="btn small" :class="{ disabled: photoCatIconUploading }" title="上传本地图片(≤4MB)">
+            {{ photoCatIconUploading ? '上传中…' : '上传' }}
+            <input type="file" accept="image/*" hidden :disabled="photoCatIconUploading" @change="onPickPhotoCatIcon" />
+          </label>
+        </div>
+      </div>
+      <p class="hint">写真分类独立于网站 / APP / 影视 / 文章分类;重命名会同步更新已有写真的分类。</p>
+      <div class="actions">
+        <button class="btn" @click="photoCatModalOpen = false">取消</button>
+        <button class="btn primary" :disabled="!photoCatForm.name.trim()" @click="savePhotoCat">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 写真二级分类表单模态 -->
+  <div v-if="photoSubModalOpen" class="overlay">
+    <div class="modal">
+      <h3>{{ photoSubForm._id ? '重命名写真二级分类' : '添加写真二级分类' }}</h3>
+      <div class="field">
+        <label>所属分类</label>
+        <input class="input" :value="photoSubForm.categoryName" readonly />
+      </div>
+      <div class="field">
+        <label>名称(同一级分类下唯一)</label>
+        <input v-model="photoSubForm.name" class="input" maxlength="30" placeholder="如:长篇 / 历史 / 编程"
+          @keydown.enter="savePhotoSub" />
+      </div>
+      <p class="hint">重命名会同步更新已有写真的二级分类。</p>
+      <div class="actions">
+        <button class="btn" @click="photoSubModalOpen = false">取消</button>
+        <button class="btn primary" :disabled="!photoSubForm.name.trim()" @click="savePhotoSub">保存</button>
       </div>
     </div>
   </div>

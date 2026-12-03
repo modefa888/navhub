@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="560" viewBox="0 0 960 560">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0ea5e9"/><stop offset="1" stop-color="#db2777"/></linearGradient></defs>
+<rect width="960" height="560" fill="url(#g)"/><circle cx="720" cy="140" r="221" fill="#fff" opacity=".12"/>
+<circle cx="192" cy="437" r="259" fill="#fff" opacity=".08"/>
+<text x="54" y="235" font-size="182" fill="#fff" opacity=".9">🌃</text>
+<text x="54" y="472" font-size="56" font-weight="700" fill="#fff">霓虹雨后</text>
+<text x="56" y="518" font-size="26" fill="#fff" opacity=".78">香港 · 中环 · 宽幅</text></svg>

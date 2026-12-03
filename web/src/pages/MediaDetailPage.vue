@@ -47,6 +47,10 @@ const playLinks = computed(() => (props.media.playLinks || []).filter((l) => l?.
 const netdiskLinks = computed(() => (props.media.netdiskLinks || []).filter((l) => l?.url)); // 网盘链接
 // 播放源只来自「直接当前页面播放」模块;分享链接即使勾选 usePlayer 也不会被复用
 const playerSources = computed(() => playLinks.value);
+// 两个播放按钮共用同一文案:取「在线播放」第一条的标题,与下方列表/播放器保持一致
+const playButtonText = computed(() => playerSources.value.length
+  ? `▶ ${playerSources.value[0].label || '立即播放'}`
+  : (links.value.length || netdiskLinks.value.length ? '▶ 查看资源' : '暂无资源链接'));
 const inlinePlayer = computed(() => Boolean(props.media.usePlayer) && playerSources.value.length > 0);
 const playerRef = ref(null);
 
@@ -253,8 +257,9 @@ function startPlay() {
     return;
   }
   if (inlinePlayer.value) {
-    // 只切换选集,不自动滚动跳转
-    playerRef.value?.select(0);
+    // 跳到在线播放模块,并自动播放第一条线路(右上角与底部按钮共用此逻辑)
+    document.getElementById('inline-player')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (playerRef.value?.playFirst() === false) showToast('第一条不是可在线播放的直链,请在下方选择线路');
     return;
   }
   const i = src.findIndex((l) => /\.(m3u8|mp4|webm|ogg|ogv|mov|m4v)(\?|$)/i.test(l.url));
@@ -390,7 +395,7 @@ watch(() => props.media._id, () => {
           </div>
         </div>
         <button class="primary-cta" :disabled="!playerSources.length && !links.length && !netdiskLinks.length" @click="startPlay">
-          {{ playerSources.length ? `▶ ${playerSources[0].label || '立即播放'}` : (links.length || netdiskLinks.length ? '▶ 查看资源' : '暂无资源链接') }}
+          {{ playButtonText }}
         </button>
       </div>
 
@@ -464,7 +469,7 @@ watch(() => props.media._id, () => {
 
       <!-- Markdown 详情 -->
       <section v-if="section === 'details' && detailsHtml" class="details-block">
-        <header class="sec-head"><h2>影视详情</h2><span class="md-badge">Markdown</span></header>
+        <header class="sec-head"><h2>影视详情</h2></header>
         <div class="md-body" v-html="detailsHtml"></div>
       </section>
 
@@ -506,7 +511,7 @@ watch(() => props.media._id, () => {
       <div v-if="section === 'actions'" class="actions">
         <button class="btn primary"
           :disabled="!playerSources.length && !links.length && !netdiskLinks.length" @click="startPlay">
-          {{ playerSources.length ? '▶ 立即播放' : (links.length || netdiskLinks.length ? '▶ 查看资源' : '暂无资源链接') }}
+          {{ playButtonText }}
         </button>
         <button class="btn like" :class="{ liked }" @click="doLike">
           {{ liked ? '❤️ 已点赞' : '🤍 点赞' }}
@@ -611,6 +616,7 @@ h1 { margin: 0; font-size: 23px; }
 .player-block {
   margin-top: 18px; padding: 18px 20px; border-radius: 18px; border: 1px solid var(--border);
   background: var(--card); box-shadow: var(--shadow); backdrop-filter: blur(8px);
+  scroll-margin-top: 88px; /* 点击播放跳转时给顶部导航留出空间 */
 }
 .links-block {
   margin-top: 18px; padding: 18px 20px; border-radius: 18px; border: 1px solid var(--border);
@@ -702,7 +708,6 @@ h1 { margin: 0; font-size: 23px; }
   margin-top: 18px; padding: 18px 22px; border-radius: 18px; border: 1px solid var(--border);
   background: var(--card); box-shadow: var(--shadow); backdrop-filter: blur(8px);
 }
-.md-badge { font-size: 11px; padding: 2px 8px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); }
 .details-block :deep(.md-body) { font-size: 13.5px; line-height: 1.8; color: var(--text); }
 .details-block :deep(.md-body > :first-child) { margin-top: 0; }
 .details-block :deep(.md-body > :last-child) { margin-bottom: 0; }
@@ -825,6 +830,7 @@ h1 { margin: 0; font-size: 23px; }
 
 @media (max-width: 720px) {
   .media-detail { padding: 14px 14px 30px; }
+  .player-block { scroll-margin-top: calc(var(--topbar-h, 0px) + 56px); }
   .hero { flex-wrap: wrap; }
   .poster { width: 96px; height: 138px; }
   .primary-cta { width: 100%; }

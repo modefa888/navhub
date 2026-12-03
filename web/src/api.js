@@ -193,6 +193,31 @@ export const api = {
   bookLike: (id) => request(`/api/books/${id}/like`, { method: 'POST' }),
   bookUnlike: (id) => request(`/api/books/${id}/like`, { method: 'DELETE' }),
 
+  // 写真分类(与图书 / 文章分类独立)
+  photoCategories: () => request('/api/photo-categories'),
+  createPhotoCategory: (body) => request('/api/photo-categories', { method: 'POST', body }),
+  updatePhotoCategory: (id, body) => request(`/api/photo-categories/${id}`, { method: 'PUT', body }),
+  deletePhotoCategory: (id, silent = false) => request(`/api/photo-categories/${id}`, { method: 'DELETE', silent }),
+  reorderPhotoCategories: (items) => request('/api/photo-categories/reorder', { method: 'PUT', body: { items } }),
+  // 写真二级分类
+  photoSubcategories: (categoryId = '') =>
+    request(`/api/photo-subcategories${categoryId ? `?categoryId=${categoryId}` : ''}`),
+  createPhotoSubcategory: (body) => request('/api/photo-subcategories', { method: 'POST', body }),
+  updatePhotoSubcategory: (id, body) => request(`/api/photo-subcategories/${id}`, { method: 'PUT', body }),
+  deletePhotoSubcategory: (id, silent = false) => request(`/api/photo-subcategories/${id}`, { method: 'DELETE', silent }),
+  reorderPhotoSubcategories: (items) => request('/api/photo-subcategories/reorder', { method: 'PUT', body: { items } }),
+
+  // 写真
+  photos: (all = false) => request(all ? '/api/photos/all' : '/api/photos'),
+  createPhoto: (body) => request('/api/photos', { method: 'POST', body }),
+  updatePhoto: (id, body) => request(`/api/photos/${id}`, { method: 'PUT', body }),
+  deletePhoto: (id, silent = false) => request(`/api/photos/${id}`, { method: 'DELETE', silent }),
+  reorderPhotos: (items) => request('/api/photos/reorder', { method: 'PUT', body: { items } }),
+  photoClick: (id) => request(`/api/photos/${id}/click`, { method: 'POST' }),
+  photoView: (id) => request(`/api/photos/${id}/view`, { method: 'POST' }),
+  photoLike: (id) => request(`/api/photos/${id}/like`, { method: 'POST' }),
+  photoUnlike: (id) => request(`/api/photos/${id}/like`, { method: 'DELETE' }),
+
   // 自定义页面（拖拽区块拼装，按 slug 访问）
   customPages: (all = false) => request(all ? '/api/custom-pages/all' : '/api/custom-pages'),
   customPageBySlug: (slug) => request(`/api/custom-pages/by-slug/${encodeURIComponent(slug)}`),

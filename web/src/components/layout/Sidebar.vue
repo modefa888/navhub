@@ -17,10 +17,11 @@ const items = computed(() =>
     const isMedia = s.type === 'mediacat';
     const isArticle = s.type === 'articlecat';
     const isBook = s.type === 'bookcat';
+    const isPhoto = s.type === 'photocat';
     return {
       key: s.key,
       jumpId: s.key,
-      icon: s.meta.emoji || (isMedia ? '🎬' : isArticle ? '📰' : isBook ? '📚' : '📱'),
+      icon: s.meta.emoji || (isMedia ? '🎬' : isArticle ? '📰' : isBook ? '📚' : isPhoto ? '📷' : '📱'),
       img: s.meta.icon || '',
       name: s.name,
       count: isMedia
@@ -29,12 +30,15 @@ const items = computed(() =>
           ? store.articles.filter((a) => a.category === s.name).length
           : isBook
             ? store.books.filter((b) => b.category === s.name).length
-            : store.apps.filter((a) => (a.category || 'APP 推荐') === s.name).length,
+            : isPhoto
+              ? store.photos.filter((p) => p.category === s.name).length
+              : store.apps.filter((a) => (a.category || 'APP 推荐') === s.name).length,
       cat: null,
-      isApp: !isMedia && !isArticle && !isBook,
+      isApp: !isMedia && !isArticle && !isBook && !isPhoto,
       isMedia,
       isArticle,
       isBook,
+      isPhoto,
     };
   })
 );

@@ -9,6 +9,7 @@ export const CACHE_PREFIX = Object.freeze({
   media: 'media:',
   article: 'articles:',
   book: 'books:',
+  photo: 'photos:',
 });
 
 // 一级分类缓存前缀
@@ -18,6 +19,7 @@ export const CATEGORY_CACHE_PREFIX = Object.freeze({
   media: 'mediacats:',
   article: 'articlecats:',
   book: 'bookcats:',
+  photo: 'photocats:',
 });
 
 // 二级分类缓存前缀
@@ -27,6 +29,7 @@ export const SUBCATEGORY_CACHE_PREFIX = Object.freeze({
   media: 'mediasubcats:',
   article: 'articlesubcats:',
   book: 'booksubcats:',
+  photo: 'photosubcats:',
 });
 
 // 详情页全站布局 key -> 对应内容缓存前缀（布局顺序变更时失效列表缓存）
@@ -36,6 +39,7 @@ export const LAYOUT_CACHE_PREFIX = Object.freeze({
   'media-detail': CACHE_PREFIX.media,
   'article-detail': CACHE_PREFIX.article,
   'book-detail': CACHE_PREFIX.book,
+  'photo-detail': CACHE_PREFIX.photo,
 });
 
 // 全局单例前缀（非五模块，但同样集中定义避免多处重复）

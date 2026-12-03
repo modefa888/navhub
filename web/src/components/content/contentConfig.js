@@ -1,10 +1,12 @@
 import ArticleCard from '../articles/ArticleCard.vue';
 import BookCard from '../books/BookCard.vue';
+import PhotoCard from '../photos/PhotoCard.vue';
 
 // 文章(article)与图书(book)是同构孪生模块:区块、详情页、后台三处实现原本各复制一份。
 // 这里集中存放两模块的差异点,三个通用组件(ContentSection/ContentDetailPage/ContentAdmin)按 kind 读取。
 // 图书的额外字段(covers/translator/publisher/isbn)与封面轮播由 extraFields / carousel 开关控制。
-// netdisk 开关决定是否显示「网盘资源」模块（当前仅图书启用，文章保持原样）。
+// netdisk 开关决定是否显示「网盘资源」模块（图书与写真启用，文章保持原样）。
+// linksLabel / linkDefaultLabel 让写真把通用的「参考链接」模块改称「下载地址」。
 
 export const CONTENT_KINDS = {
   article: {
@@ -73,6 +75,43 @@ export const CONTENT_KINDS = {
       unlike: 'bookUnlike',
       createCat: 'createBookCategory',
       createSub: 'createBookSubcategory',
+    },
+  },
+  photo: {
+    kind: 'photo',
+    label: '写真',
+    emoji: '📷',
+    defaultEmoji: '📷',
+    cardProp: 'photo',
+    Card: PhotoCard,
+    storeKey: 'photos',
+    catKey: 'photoCategories',
+    subKey: 'photoSubcats',
+    sectionType: 'photocat',
+    sectionClass: 'photo-section',
+    gridClass: 'photo-grid',
+    detailClass: 'photo-detail',
+    layoutKey: 'photo-detail',
+    sectionLabels: { hero: '写真头部', gallery: '写真图集', links: '下载地址' },
+    relatedTitles: ['同类型写真推荐', '同分类写真推荐', '更多写真'],
+    extraFields: false,
+    carousel: true,
+    netdisk: true,
+    gallery: true,
+    linksLabel: '下载地址',
+    linkDefaultLabel: '下载地址',
+    api: {
+      list: 'photos',
+      create: 'createPhoto',
+      update: 'updatePhoto',
+      remove: 'deletePhoto',
+      reorder: 'reorderPhotos',
+      view: 'photoView',
+      click: 'photoClick',
+      like: 'photoLike',
+      unlike: 'photoUnlike',
+      createCat: 'createPhotoCategory',
+      createSub: 'createPhotoSubcategory',
     },
   },
 };

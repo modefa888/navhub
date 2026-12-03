@@ -1,5 +1,5 @@
-// 分类详情页路由:五类共用同一套 /category/<type>/<一级分类>[?sub=<二级分类>]
-export const CATEGORY_TYPES = ['site', 'app', 'media', 'article', 'book'];
+// 分类详情页路由:各内容模块共用同一套 /category/<type>/<一级分类>[?sub=<二级分类>]
+export const CATEGORY_TYPES = ['site', 'app', 'media', 'article', 'book', 'photo'];
 // 路由类型白名单由 CATEGORY_TYPES 生成,新增模块时此处无需再改
 const CATEGORY_ROUTE_RE = new RegExp(`^/category/(${CATEGORY_TYPES.join('|')})/([^/?]+)(?:\\?([^]*))?$`);
 

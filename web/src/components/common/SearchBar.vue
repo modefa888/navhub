@@ -59,9 +59,6 @@ watch(results, () => {
   activeIndex.value = results.value.length ? 0 : -1;
 });
 
-function hostOf(s) {
-  try { return new URL(s.url).hostname.replace(/^www\./, ''); } catch { return s.url; }
-}
 function iconOf(s) {
   if (s.icon) return s.icon;
   try { return new URL(s.url).origin + '/favicon.ico'; } catch { return ''; }
@@ -230,7 +227,6 @@ onBeforeUnmount(() => {
           </span>
           <span class="ptxt">
             <b>{{ s.name }}</b>
-            <i>{{ hostOf(s) }}</i>
           </span>
           <span v-if="s.category?.name" class="pcat">
             <img v-if="s.category.image" :src="s.category.image" alt="" class="pcat-ic" referrerpolicy="no-referrer" />
@@ -304,12 +300,8 @@ onBeforeUnmount(() => {
 .pico img { width: 16px; height: 16px; object-fit: contain; }
 .pico .fb { font-size: 12px; font-weight: 700; color: var(--accent); }
 .ptxt { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
-/* 站点名可很长:自身收缩并省略,留出后面域名和分类胶囊的位置 */
+/* 站点名可很长:自身收缩并省略,留出后面分类胶囊的位置 */
 .ptxt b { font-size: 14px; flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ptxt i {
-  font-style: normal; font-size: 12px; color: var(--text-soft);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
 .pcat {
   flex: none; font-size: 11.5px; color: var(--text-soft);
   background: var(--bg-soft); border-radius: 999px; padding: 2px 8px; white-space: nowrap;

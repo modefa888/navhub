@@ -32,11 +32,13 @@ const uploading = ref(false);
 // 详情页可排序模块(与 ContentDetailPage 的 DETAIL_SECTIONS 保持一致)
 const SECTION_OPTIONS = [
   { key: 'hero', label: cfg.sectionLabels.hero, icon: '🖼️' },
-  { key: 'toc', label: cfg.sectionLabels.toc, icon: '📑' },
+  ...(cfg.gallery
+    ? [{ key: 'gallery', label: cfg.sectionLabels.gallery || '写真图集', icon: '🖼️' }]
+    : [{ key: 'toc', label: cfg.sectionLabels.toc, icon: '📑' }]),
   { key: 'details', label: '正文内容', icon: '📖' },
-  { key: 'player', label: '播放模块', icon: '▶️' },
+  ...(cfg.gallery ? [] : [{ key: 'player', label: '播放模块', icon: '▶️' }]),
   ...(cfg.netdisk ? [{ key: 'netdisk', label: '网盘资源', icon: '📦' }] : []),
-  { key: 'links', label: '参考链接', icon: '🔗' },
+  { key: 'links', label: cfg.sectionLabels.links || '参考链接', icon: '🔗' },
   { key: 'stats', label: '数据统计', icon: '📊' },
   { key: 'actions', label: '操作按钮', icon: '⚡' },
   { key: 'related', label: '相关推荐', icon: '🧩' },
@@ -163,13 +165,13 @@ function insertMd(before, after = '', placeholder = '文本') {
 }
 
 /* ===== 表单 ===== */
-const emptyLink = () => ({ label: '参考链接', url: '' });
+const emptyLink = () => ({ label: cfg.linkDefaultLabel || '参考链接', url: '' });
 const emptyPlayLink = () => ({ label: '在线播放', url: '' });
 const emptyNetdisk = () => ({ label: '百度网盘', url: '', code: '' });
 function emptyForm() {
   return {
-    _id: '', name: '', category: '', subcategory: '', cover: '', covers: [], author: '', translator: '',
-    publisher: '', source: '', publishDate: '', isbn: '', description: '', details: '',
+    _id: '', name: '', category: '', subcategory: '', cover: '', covers: [], images: [], author: '', translator: '',
+    publisher: '', source: '', publishDate: '', isbn: '', model: '', location: '', description: '', details: '',
     playLinks: [emptyPlayLink()], usePlayer: false,
     netdiskLinks: cfg.netdisk ? [emptyNetdisk()] : [],
     links: [emptyLink()], tags: '',
@@ -241,6 +243,7 @@ const filtered = computed(() => {
       const hay = [
         a.name, a.category, a.subcategory, a.author,
         ...(cfg.extraFields ? [a.translator, a.publisher, a.isbn] : []),
+        ...(cfg.gallery ? [a.model, a.location] : []),
         a.source, a.description,
         ...(a.links || []).map((l) => l.url), ...(a.tags || []),
       ].join(' ').toLowerCase();
@@ -338,6 +341,8 @@ async function openEdit(a) {
   Object.assign(form, {
     _id: a._id, name: a.name, category: a.category || '', subcategory: a.subcategory || '',
     cover: a.cover || '', covers: Array.isArray(a.covers) ? [...a.covers] : [],
+    images: Array.isArray(a.images) ? [...a.images] : [],
+    model: a.model || '', location: a.location || '',
     author: a.author || '', translator: a.translator || '',
     publisher: a.publisher || '', source: a.source || '',
     publishDate: a.publishDate || '', isbn: a.isbn || '',
@@ -351,7 +356,9 @@ async function openEdit(a) {
         ? a.netdiskLinks.map((l) => ({ label: l.label || '百度网盘', url: l.url || '', code: l.code || '' }))
         : [emptyNetdisk()])
       : [],
-    links: (a.links || []).length ? a.links.map((l) => ({ ...l })) : [emptyLink()],
+    links: (a.links || []).length
+      ? a.links.map((l) => ({ ...l, label: l.label || cfg.linkDefaultLabel || '参考链接' }))
+      : [emptyLink()],
     tags: (a.tags || []).join(', '),
     enabled: a.enabled !== false,
     useGlobalSections: useGlobal,
@@ -376,13 +383,20 @@ async function save() {
   const payload = {
     name: form.name.trim(), category: form.category, subcategory: form.subcategory,
     cover: form.cover.trim(),
-    ...(cfg.extraFields
+    ...(cfg.gallery
       ? {
         covers: form.covers.filter(Boolean),
-        author: form.author, translator: form.translator, publisher: form.publisher,
-        source: form.source, publishDate: form.publishDate, isbn: form.isbn,
+        images: form.images.filter(Boolean),
+        author: form.author, model: form.model, location: form.location,
+        source: form.source, publishDate: form.publishDate,
       }
-      : { author: form.author, source: form.source, publishDate: form.publishDate }),
+      : cfg.extraFields
+        ? {
+          covers: form.covers.filter(Boolean),
+          author: form.author, translator: form.translator, publisher: form.publisher,
+          source: form.source, publishDate: form.publishDate, isbn: form.isbn,
+        }
+        : { author: form.author, source: form.source, publishDate: form.publishDate }),
     description: form.description, details: form.details,
     playLinks: form.playLinks
       .map((l) => ({ label: (l.label || '在线播放').trim(), url: (l.url || '').trim() }))
@@ -588,6 +602,64 @@ function removeCover(i) {
   const [removed] = form.covers.splice(i, 1);
   if (removed && form.cover === removed) form.cover = form.covers[0] || '';
 }
+async function uploadImages(e) {
+  const files = [...(e.target.files || [])];
+  e.target.value = '';
+  if (!files.length) return;
+  const room = 30 - form.images.length;
+  if (room <= 0) return showToast('写真图集最多 30 张');
+  uploading.value = true;
+  try {
+    let added = 0;
+    for (const file of files.slice(0, room)) {
+      const url = await uploadImageFile(file);
+      if (url && !form.images.includes(url)) { form.images.push(url); added++; }
+    }
+    if (!form.cover && form.images.length) form.cover = form.images[0];
+    showToast(added ? `已添加 ${added} 张写真` : '没有可添加的写真');
+  } catch (err) { showToast(err.message); } finally { uploading.value = false; }
+}
+function moveImage(i, delta) {
+  const j = i + delta;
+  if (j < 0 || j >= form.images.length) return;
+  const list = [...form.images];
+  [list[i], list[j]] = [list[j], list[i]];
+  form.images = list;
+}
+function removeImage(i) {
+  const [removed] = form.images.splice(i, 1);
+  if (removed && form.cover === removed) form.cover = form.images[0] || form.covers[0] || '';
+}
+
+/* ===== 写真图集拖拽排序（与模块顺序卡片同一套 HTML5 DnD 交互） ===== */
+const imageDragIndex = ref(-1);
+const imageOverIndex = ref(-1);
+function onImageDragStart(e, i) {
+  imageDragIndex.value = i;
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', String(i));
+}
+function onImageDragOver(e, i) {
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  imageOverIndex.value = i;
+}
+function onImageDrop(e, i) {
+  e.preventDefault();
+  const raw = imageDragIndex.value >= 0 ? imageDragIndex.value : Number(e.dataTransfer.getData('text/plain'));
+  onImageDragEnd();
+  const from = Number(raw);
+  if (!Number.isInteger(from) || from < 0 || from >= form.images.length || from === i) return;
+  const list = [...form.images];
+  const [moved] = list.splice(from, 1);
+  list.splice(i, 0, moved);
+  // 封面原本取自图集时，跟随第一张图一起变化；从轮播里指定的封面不动
+  const oldCover = form.cover;
+  form.images = list;
+  if (!oldCover || form.images.includes(oldCover)) form.cover = list[0] || form.covers[0] || '';
+}
+function onImageDragEnd() { imageDragIndex.value = -1; imageOverIndex.value = -1; }
+
 function addLink() { form.links.push(emptyLink()); }
 function removeLink(i) { form.links.splice(i, 1); if (!form.links.length) addLink(); }
 function addPlayLink() { form.playLinks.push(emptyPlayLink()); }
@@ -653,9 +725,10 @@ function toggleGlobalSectionHidden(key) {
 const preview = computed(() => ({
   _id: form._id || `pv-${cfg.kind}`, name: form.name || `${label}标题`,
   category: form.category, subcategory: form.subcategory, cover: form.cover.trim(),
-  covers: form.covers.filter(Boolean),
+  covers: form.covers.filter(Boolean), images: form.images.filter(Boolean),
   description: form.description, author: form.author, translator: form.translator,
   publisher: form.publisher, publishDate: form.publishDate, isbn: form.isbn,
+  model: form.model, location: form.location,
   tags: splitTags(form.tags), views: 0,
 }));
 const previewDetails = computed(() => (String(form.details || '').trim() ? marked.parse(form.details) : ''));
@@ -746,6 +819,10 @@ defineExpose({ load });
             </div>
           </div>
           <p class="hint" style="margin: -6px 0 2px">分类在「分类 → {{ label }}分类」里增删改;保存时若分类不存在会自动创建</p>
+          <div v-if="cfg.gallery" class="row">
+            <div class="field" style="flex: 1; min-width: 0"><label>出镜人物</label><input v-model="form.model" class="input" maxlength="60" placeholder="人物 / 主题(可选)" /></div>
+            <div class="field" style="flex: 1; min-width: 0"><label>拍摄地点</label><input v-model="form.location" class="input" maxlength="120" placeholder="城市 / 场景(可选)" /></div>
+          </div>
           <template v-if="cfg.extraFields">
             <div class="row">
               <div class="field" style="flex: 1; min-width: 0"><label>作者</label><input v-model="form.author" class="input" maxlength="60" placeholder="作者名" /></div>
@@ -795,6 +872,34 @@ defineExpose({ load });
             </div>
             <div v-else class="pv-empty">还没有轮播封面,上传多张图片后会显示在{{ label }}详情页头部</div>
           </div>
+          <div v-if="cfg.gallery" class="field">
+            <div class="label-row">
+              <label>写真图集(详情页以图片墙展示,点击看大图,最多 30 张)</label>
+              <label class="btn small" :class="{ disabled: uploading }">
+                {{ uploading ? '上传中…' : '＋ 上传写真' }}
+                <input type="file" accept="image/*" multiple hidden :disabled="uploading" @change="uploadImages" />
+              </label>
+            </div>
+            <p class="hint">支持横图 / 竖图 / 不同尺寸混传，详情页按瀑布流图片墙自动排布;拖动缩略图调整顺序（也可用箭头）,✕ 移除。第一张图会同时作为封面候选。</p>
+            <div v-if="form.images.length" class="cover-grid">
+              <div v-for="(url, i) in form.images" :key="url + i" class="cover-item gallery-thumb"
+                :class="{ dragging: imageDragIndex === i, 'drag-over': imageOverIndex === i && imageDragIndex !== i }"
+                draggable="true"
+                @dragstart="onImageDragStart($event, i)"
+                @dragover="onImageDragOver($event, i)"
+                @drop="onImageDrop($event, i)"
+                @dragend="onImageDragEnd">
+                <img :src="url" :alt="`写真 ${i + 1}`" referrerpolicy="no-referrer" draggable="false" />
+                <span class="cover-no">{{ i + 1 }}</span>
+                <div class="cover-ops">
+                  <button type="button" class="btn small" title="前移" :disabled="i === 0" @click="moveImage(i, -1)">←</button>
+                  <button type="button" class="btn small" title="后移" :disabled="i === form.images.length - 1" @click="moveImage(i, 1)">→</button>
+                  <button type="button" class="btn small danger" title="移除" @click="removeImage(i)">✕</button>
+                </div>
+              </div>
+            </div>
+            <div v-else class="pv-empty">还没有写真,上传图片后会在详情页「写真图集」区块展示</div>
+          </div>
           <div class="field"><label>摘要</label><textarea v-model="form.description" class="input" maxlength="500" placeholder="一句话摘要"></textarea></div>
           <div class="field">
             <div class="label-row">
@@ -807,8 +912,8 @@ defineExpose({ load });
             <p class="hint" style="margin: 6px 0 0">详情页「正文内容」区块会渲染这块内容;双击输入框也可打开编辑器</p>
           </div>
 
-          <!-- 播放模块:与影视编辑一致,播放链接独立保存,可开启页内播放器 -->
-          <div class="field link-module">
+          <!-- 播放模块:写真不需要,文章/图书沿用 -->
+          <div v-if="!cfg.gallery" class="field link-module">
             <div class="label-row">
               <label>▶️ 播放链接</label>
               <button type="button" class="btn small" @click="addPlayLink">＋ 添加播放链接</button>
@@ -825,7 +930,7 @@ defineExpose({ load });
             </label>
           </div>
 
-          <!-- 网盘资源:仅图书启用，与影视后台同口径，可填提取码 -->
+          <!-- 网盘资源:图书 / 写真启用，与影视后台同口径，可填提取码 -->
           <div v-if="cfg.netdisk" class="field link-module">
             <div class="label-row">
               <label>📦 网盘链接</label>
@@ -842,12 +947,12 @@ defineExpose({ load });
 
           <div class="field link-module">
             <div class="label-row">
-              <label>🔗 参考链接</label>
+              <label>🔗 {{ cfg.linksLabel || '参考链接' }}</label>
               <button type="button" class="btn small" @click="addLink">＋ 添加链接</button>
             </div>
-            <p class="hint">这些链接在详情页「参考链接」模块以卡片形式展示,点击新窗口打开</p>
+            <p class="hint">这些链接在详情页「{{ cfg.linksLabel || '参考链接' }}」模块以卡片形式展示,点击新窗口打开</p>
             <div v-for="(l, i) in form.links" :key="i" class="row link-row">
-              <input v-model="l.label" class="input label-input" maxlength="30" placeholder="参考链接 / 原文" />
+              <input v-model="l.label" class="input label-input" maxlength="30" :placeholder="cfg.linkDefaultLabel ? '下载地址 / 原图' : '参考链接 / 原文'" />
               <input v-model="l.url" class="input" placeholder="https://…" />
               <button type="button" class="btn small danger" title="移除" @click="removeLink(i)">✕</button>
             </div>
@@ -898,6 +1003,13 @@ defineExpose({ load });
                   <div v-if="previewDetails" class="pv-md md-doc" v-html="previewDetails"></div>
                   <div v-else class="pv-empty">正文内容(填写后渲染 Markdown)</div>
                 </template>
+                <template v-else-if="key === 'gallery'">
+                  <div v-if="form.images.length" class="pv-links">
+                    <span v-for="(url, i) in form.images.slice(0, 8)" :key="i" class="pv-chip">🖼️ 写真 {{ i + 1 }}</span>
+                    <span v-if="form.images.length > 8" class="pv-chip">… 共 {{ form.images.length }} 张</span>
+                  </div>
+                  <div v-else class="pv-empty">写真图集(上传图片后显示)</div>
+                </template>
                 <template v-else-if="key === 'player'">
                   <div v-if="form.playLinks.some((l) => l.url)" class="pv-links">
                     <span v-for="(l, i) in form.playLinks.filter((x) => x.url)" :key="i" class="pv-chip">
@@ -916,7 +1028,7 @@ defineExpose({ load });
                 </template>
                 <template v-else-if="key === 'links'">
                   <div v-if="form.links.some((l) => l.url)" class="pv-links">
-                    <span v-for="(l, i) in form.links.filter((x) => x.url)" :key="i" class="pv-chip">🔗 {{ l.label || '参考链接' }}</span>
+                    <span v-for="(l, i) in form.links.filter((x) => x.url)" :key="i" class="pv-chip">🔗 {{ l.label || cfg.linkDefaultLabel || '参考链接' }}</span>
                   </div>
                   <div v-else class="pv-empty">参考链接卡片</div>
                 </template>
@@ -1079,6 +1191,10 @@ defineExpose({ load });
 .cover-main { position: absolute; top: 4px; right: 4px; font-size: 10px; padding: 1px 5px; border-radius: 5px; color: #fff; background: var(--accent); }
 .cover-ops { display: flex; gap: 3px; padding: 4px; }
 .cover-ops .btn { flex: 1; padding: 2px 0; font-size: 11px; }
+.gallery-thumb { cursor: grab; }
+.gallery-thumb:active { cursor: grabbing; }
+.gallery-thumb.dragging { opacity: 0.45; }
+.gallery-thumb.drag-over { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 .content-enabled, .use-global { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 8px 0; cursor: pointer; }
 .player-option { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; margin: 10px 0 2px; cursor: pointer; }
 .player-option input { margin-top: 2px; accent-color: var(--accent); }

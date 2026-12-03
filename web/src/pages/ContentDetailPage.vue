@@ -95,10 +95,32 @@ function syncActiveToc() {
 // 播放模块:播放链接与参考链接独立;开启 usePlayer 时直接内嵌播放器
 const playLinks = computed(() => (props.item.playLinks || []).filter((l) => l?.url));
 const inlinePlayer = computed(() => Boolean(props.item.usePlayer) && playLinks.value.length > 0);
-// 网盘资源：仅图书配置启用；提取码与链接一起展示，点击卡片计入点击数
+// 网盘资源：图书 / 写真配置启用；提取码与链接一起展示，点击卡片计入点击数
 const netdiskLinks = computed(() => (props.item.netdiskLinks || []).filter((l) => l?.url));
 const links = computed(() => (props.item.links || []).filter((l) => l?.url));
 const tags = computed(() => (props.item.tags || []).filter(Boolean));
+
+// 写真图集:九宫格 + 点击看大图,左右方向键切换
+const galleryImages = computed(() => Array.isArray(props.item.images) ? props.item.images.filter(Boolean) : []);
+const lightboxOpen = ref(false);
+const lightboxIndex = ref(0);
+function openImage(i) {
+  if (!galleryImages.value.length) return;
+  lightboxIndex.value = i;
+  lightboxOpen.value = true;
+  trackClick();
+}
+function stepImage(delta) {
+  const n = galleryImages.value.length;
+  if (!n) return;
+  lightboxIndex.value = (lightboxIndex.value + delta + n) % n;
+}
+function onLightboxKey(e) {
+  if (!lightboxOpen.value) return;
+  if (e.key === 'Escape') lightboxOpen.value = false;
+  else if (e.key === 'ArrowLeft') stepImage(-1);
+  else if (e.key === 'ArrowRight') stepImage(1);
+}
 
 const liked = ref(isLiked(props.item._id));
 const likeCount = ref(props.item.likes || 0);
@@ -234,10 +256,12 @@ onMounted(() => {
   resetState();
   api[cfg.api.view](props.item._id).then((r) => { viewCount.value = r.views; }).catch(() => {});
   window.addEventListener('scroll', syncActiveToc, { passive: true });
+  window.addEventListener('keydown', onLightboxKey);
   requestAnimationFrame(syncActiveToc);
 });
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', syncActiveToc);
+  window.removeEventListener('keydown', onLightboxKey);
   stopCarousel();
 });
 watch(() => props.item._id, () => {
@@ -330,6 +354,9 @@ watch(() => props.item._id, () => {
               <span v-if="item.author">✍️ {{ item.author }}</span>
               <span v-if="item.source">📌 {{ item.source }}</span>
               <span v-if="item.publishDate">🗓 {{ item.publishDate }}</span>
+              <span v-if="cfg.gallery && item.model">👤 {{ item.model }}</span>
+              <span v-if="cfg.gallery && item.location">📍 {{ item.location }}</span>
+              <span v-if="cfg.gallery && galleryImages.length">🖼️ {{ galleryImages.length }} 张</span>
             </div>
             <div v-if="tags.length" class="tags">
               <span v-for="t in tags" :key="t" class="tag" :style="{ '--tag-c': tagColor(t) }">{{ t }}</span>
@@ -342,6 +369,17 @@ watch(() => props.item._id, () => {
           <h2 class="sec-title">📖 正文</h2>
           <!-- eslint-disable-next-line vue/no-v-html -->
           <div class="md-body" v-html="detailsHtml"></div>
+        </section>
+
+        <!-- 写真图集:瀑布流,保留原图比例,点击看大图 -->
+        <section v-if="cfg.gallery && section === 'gallery' && galleryImages.length" class="gallery-block">
+          <h2 class="sec-title">🖼️ 写真图集 <span class="gallery-count">{{ galleryImages.length }} 张</span></h2>
+          <div class="gallery-grid">
+            <button v-for="(url, i) in galleryImages" :key="url + i" type="button" class="gallery-item" @click="openImage(i)">
+              <img :src="url" :alt="`${item.name} 写真 ${i + 1}`" loading="lazy" referrerpolicy="no-referrer" />
+              <span class="gallery-no">{{ i + 1 }}</span>
+            </button>
+          </div>
         </section>
 
         <!-- 播放模块 -->
@@ -363,18 +401,18 @@ watch(() => props.item._id, () => {
           </div>
         </section>
 
-        <!-- 网盘资源：仅图书启用，卡片展示复用公共组件 -->
+        <!-- 网盘资源：图书/写真启用，卡片展示复用公共组件 -->
         <section v-if="cfg.netdisk && section === 'netdisk' && netdiskLinks.length" class="netdisk-block">
           <h2 class="sec-title">📦 网盘资源 <span class="netdisk-count">{{ netdiskLinks.length }} 个网盘</span></h2>
           <NetdiskLinks :links="netdiskLinks" :on-action="trackClick" />
         </section>
 
-        <!-- 参考链接 -->
+        <!-- 参考链接 / 写真下载地址 -->
         <section v-if="section === 'links' && links.length" class="links-block">
-          <h2 class="sec-title">🔗 参考链接</h2>
+          <h2 class="sec-title">🔗 {{ cfg.linksLabel || '参考链接' }}</h2>
           <div class="links">
             <button v-for="(l, i) in links" :key="i" class="link-card" @click="openLink(l)">
-              <span class="link-label">{{ l.label || '参考链接' }}</span>
+              <span class="link-label">{{ l.label || cfg.linkDefaultLabel || '参考链接' }}</span>
               <span class="link-host">{{ hostOf(l.url) }}</span>
               <span class="link-go">↗</span>
             </button>
@@ -413,6 +451,19 @@ watch(() => props.item._id, () => {
       </template>
     </div>
     <aside class="side-ad"><AdZone position="detailR" keep-on-search /></aside>
+
+    <!-- 写真大图预览:Teleport 到 body,避免被详情页容器裁切 -->
+    <Teleport to="body">
+      <div v-if="lightboxOpen" style="position:fixed;inset:0;z-index:9999;background:rgba(5,8,18,.95);display:flex;align-items:center;justify-content:center;gap:18px"
+        @click.self="lightboxOpen = false">
+        <button type="button" aria-label="关闭" style="position:absolute;top:18px;right:22px;width:38px;height:38px;border:1px solid rgba(255,255,255,.35);border-radius:10px;background:rgba(255,255,255,.12);color:#fff;font-size:18px;cursor:pointer" @click="lightboxOpen = false">✕</button>
+        <button v-if="galleryImages.length > 1" type="button" aria-label="上一张" style="flex:none;width:42px;height:42px;border:1px solid rgba(255,255,255,.3);border-radius:50%;background:rgba(255,255,255,.12);color:#fff;font-size:24px;cursor:pointer" @click="stepImage(-1)">‹</button>
+        <img :src="galleryImages[lightboxIndex]" :alt="`${item.name} 写真 ${lightboxIndex + 1}`"
+          style="max-width:88vw;max-height:86vh;object-fit:contain;border-radius:6px" />
+        <button v-if="galleryImages.length > 1" type="button" aria-label="下一张" style="flex:none;width:42px;height:42px;border:1px solid rgba(255,255,255,.3);border-radius:50%;background:rgba(255,255,255,.12);color:#fff;font-size:24px;cursor:pointer" @click="stepImage(1)">›</button>
+        <span style="position:absolute;bottom:20px;left:50%;transform:translateX(-50%);color:#cbd5e1;font-size:13px">{{ lightboxIndex + 1 }} / {{ galleryImages.length }}</span>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -425,6 +476,27 @@ watch(() => props.item._id, () => {
 .left-rail { flex: 0 0 180px; position: sticky; top: 88px; align-self: flex-start; display: flex; flex-direction: column; gap: 12px; }
 .left-rail .side-ad { position: static; flex: none; }
 .sec-title { font-size: 16px; margin: 0 0 12px; }
+.gallery-block { margin: 16px 0 20px; }
+.gallery-count { font-size: 11.5px; font-weight: 500; color: var(--text-soft); margin-left: 6px; }
+/* 瀑布流:CSS 多列,保留每张图的原始比例,与其他模块卡片同一套边框/悬停样式 */
+.gallery-grid { column-count: 4; column-gap: 12px; }
+.gallery-item {
+  display: block; width: 100%; margin: 0 0 12px; padding: 0;
+  border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+  background: var(--card); cursor: zoom-in; position: relative;
+  break-inside: avoid; -webkit-column-break-inside: avoid; page-break-inside: avoid;
+  transition: transform 0.18s, border-color 0.18s, box-shadow 0.18s;
+}
+.gallery-item:hover { transform: translateY(-2px); border-color: var(--accent); box-shadow: var(--shadow-hover); }
+.gallery-item img { width: 100%; height: auto; display: block; }
+.gallery-no {
+  position: absolute; left: 8px; bottom: 8px; padding: 2px 7px; border-radius: 999px;
+  background: rgba(6, 10, 20, 0.62); color: #fff; font-size: 11px;
+  opacity: 0; transition: opacity 0.18s;
+}
+.gallery-item:hover .gallery-no { opacity: 1; }
+@media (max-width: 1100px) { .gallery-grid { column-count: 3; } }
+@media (max-width: 720px) { .gallery-grid { column-count: 2; column-gap: 8px; } }
 
 .nav-row { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
 .back-btn {

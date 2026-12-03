@@ -380,7 +380,6 @@ async function copyLink() {
     <section v-if="section === 'details' && detailsHtml" class="details-block">
       <header class="sec-head">
         <h2>网站详情</h2>
-        <span class="md-badge">Markdown</span>
       </header>
       <div class="md-body" v-html="detailsHtml"></div>
     </section>
@@ -566,10 +565,6 @@ async function copyLink() {
 }
 .details-block .sec-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .details-block .sec-head h2 { margin: 0; font-size: 16px; }
-.md-badge {
-  font-size: 11px; padding: 2px 8px; border-radius: 6px;
-  background: var(--accent-soft); color: var(--accent);
-}
 .details-block :deep(.md-body) { font-size: 13.5px; line-height: 1.8; color: var(--text); }
 .details-block :deep(.md-body > :first-child) { margin-top: 0; }
 .details-block :deep(.md-body > :last-child) { margin-bottom: 0; }

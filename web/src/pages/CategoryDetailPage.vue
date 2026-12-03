@@ -13,6 +13,7 @@ import AppCard from '../components/apps/AppCard.vue';
 import MediaCard from '../components/media/MediaCard.vue';
 import ArticleCard from '../components/articles/ArticleCard.vue';
 import BookCard from '../components/books/BookCard.vue';
+import PhotoCard from '../components/photos/PhotoCard.vue';
 
 const props = defineProps({
   type: { type: String, required: true },
@@ -26,6 +27,7 @@ const TYPE_META = {
   media: { label: '影视分享', emoji: '🎬', list: () => store.medias, cats: () => store.mediaCategories, subs: () => store.mediaSubcats },
   article: { label: '文章', emoji: '📰', list: () => store.articles, cats: () => store.articleCategories, subs: () => store.articleSubcats },
   book: { label: '图书', emoji: '📚', list: () => store.books, cats: () => store.bookCategories, subs: () => store.bookSubcats },
+  photo: { label: '写真', emoji: '📷', list: () => store.photos, cats: () => store.photoCategories, subs: () => store.photoSubcats },
 };
 const meta = computed(() => TYPE_META[props.type] || TYPE_META.site);
 const category = computed(() =>
@@ -152,7 +154,8 @@ const cardItems = computed(() => {
         <AppCard v-else-if="type === 'app'" :app="it.data" />
         <MediaCard v-else-if="type === 'media'" :media="it.data" />
         <ArticleCard v-else-if="type === 'article'" :article="it.data" />
-        <BookCard v-else :book="it.data" />
+        <BookCard v-else-if="type === 'book'" :book="it.data" />
+        <PhotoCard v-else :photo="it.data" />
       </template>
     </div>
     <div v-else class="empty">
@@ -220,7 +223,7 @@ const cardItems = computed(() => {
 /* 四类卡片网格与首页对应区块完全一致 */
 .card-grid { display: grid; gap: 14px; }
 .grid-site { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
-.grid-app, .grid-media, .grid-article, .grid-book { grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); }
+.grid-app, .grid-media, .grid-article, .grid-book, .grid-photo { grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); }
 .empty {
   padding: 70px 20px; text-align: center; border: 1px dashed var(--border);
   border-radius: 18px; background: var(--card);

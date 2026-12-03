@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="1180" viewBox="0 0 840 1180">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0284c7"/><stop offset="1" stop-color="#5eead4"/></linearGradient></defs>
+<rect width="840" height="1180" fill="url(#g)"/><circle cx="630" cy="295" r="193" fill="#fff" opacity=".12"/>
+<circle cx="168" cy="920" r="227" fill="#fff" opacity=".08"/>
+<text x="54" y="496" font-size="160" fill="#fff" opacity=".9">🌊</text>
+<text x="54" y="1092" font-size="56" font-weight="700" fill="#fff">海风来信</text>
+<text x="56" y="1138" font-size="26" fill="#fff" opacity=".78">青岛 · 小麦岛 · 竖幅</text></svg>

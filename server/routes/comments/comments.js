@@ -6,6 +6,7 @@ import App from '../../models/apps/App.js';
 import Media from '../../models/media/Media.js';
 import Article from '../../models/articles/Article.js';
 import Book from '../../models/books/Book.js';
+import Photo from '../../models/photos/Photo.js';
 import CustomPage from '../../models/customPages/CustomPage.js';
 import { requireAuth, optionalAuth } from '../../middleware/auth.js';
 import { auditHint } from '../../middleware/audit.js';
@@ -15,7 +16,7 @@ import { describeClient, clientIp, lookupIpGeo } from '../../utils/clientInfo.js
 
 const router = Router();
 
-const TARGET_MODELS = { site: Site, app: App, media: Media, article: Article, book: Book, customPage: CustomPage };
+const TARGET_MODELS = { site: Site, app: App, media: Media, article: Article, book: Book, photo: Photo, customPage: CustomPage };
 const cleanText = (v, max) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 // withAdmin=true 时额外返回邮箱 / IP / 审核状态(仅管理端)
@@ -88,13 +89,15 @@ router.get('/all', requireAuth, async (_req, res) => {
   const mediaIds = [...new Set(docs.filter((d) => d.targetType === 'media').map((d) => String(d.targetId)))];
   const articleIds = [...new Set(docs.filter((d) => d.targetType === 'article').map((d) => String(d.targetId)))];
   const bookIds = [...new Set(docs.filter((d) => d.targetType === 'book').map((d) => String(d.targetId)))];
+  const photoIds = [...new Set(docs.filter((d) => d.targetType === 'photo').map((d) => String(d.targetId)))];
   const pageIds = [...new Set(docs.filter((d) => d.targetType === 'customPage').map((d) => String(d.targetId)))];
-  const [sites, apps, medias, articles, books, pages] = await Promise.all([
+  const [sites, apps, medias, articles, books, photos, pages] = await Promise.all([
     siteIds.length ? Site.find({ _id: { $in: siteIds } }).select('name').lean() : [],
     appIds.length ? App.find({ _id: { $in: appIds } }).select('name').lean() : [],
     mediaIds.length ? Media.find({ _id: { $in: mediaIds } }).select('name').lean() : [],
     articleIds.length ? Article.find({ _id: { $in: articleIds } }).select('name').lean() : [],
     bookIds.length ? Book.find({ _id: { $in: bookIds } }).select('name').lean() : [],
+    photoIds.length ? Photo.find({ _id: { $in: photoIds } }).select('name').lean() : [],
     pageIds.length ? CustomPage.find({ _id: { $in: pageIds } }).select('title').lean() : [],
   ]);
   const names = new Map([
@@ -103,6 +106,7 @@ router.get('/all', requireAuth, async (_req, res) => {
     ...medias.map((m) => [`media:${m._id}`, m.name]),
     ...articles.map((a) => [`article:${a._id}`, a.name]),
     ...books.map((b) => [`book:${b._id}`, b.name]),
+    ...photos.map((p) => [`photo:${p._id}`, p.name]),
     ...pages.map((p) => [`customPage:${p._id}`, p.title]),
   ]);
   res.json(docs.map((d) => ({

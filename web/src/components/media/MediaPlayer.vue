@@ -168,7 +168,12 @@ function select(index) {
   nextTick(() => loadSource(true));
   return true;
 }
-defineExpose({ select });
+// 详情页「立即播放」用:播放第一条可在线播放的线路
+function playFirst() {
+  if (!playable.value.length) return false;
+  return select(playable.value[0].origin);
+}
+defineExpose({ select, playFirst });
 
 function togglePlay() {
   const v = videoEl.value;

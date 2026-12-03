@@ -16,6 +16,7 @@ export const DETAIL_SECTIONS = {
   media: ['hero', 'player', 'share', 'play', 'netdisk', 'details', 'shots', 'stats', 'actions', 'related', 'comments'],
   article: ['hero', 'toc', 'details', 'player', 'links', 'stats', 'actions', 'related', 'comments'],
   book: ['hero', 'toc', 'details', 'player', 'netdisk', 'links', 'stats', 'actions', 'related', 'comments'],
+  photo: ['hero', 'gallery', 'details', 'netdisk', 'links', 'stats', 'actions', 'related', 'comments'],
 };
 
 /**

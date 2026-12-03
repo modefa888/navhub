@@ -6,6 +6,7 @@ import App from '../../models/apps/App.js';
 import Media from '../../models/media/Media.js';
 import Article from '../../models/articles/Article.js';
 import Book from '../../models/books/Book.js';
+import Photo from '../../models/photos/Photo.js';
 import CustomPage from '../../models/customPages/CustomPage.js';
 import Ad from '../../models/ads/Ad.js';
 import { requireAuth } from '../../middleware/auth.js';
@@ -119,8 +120,8 @@ router.post('/bookmarks', requireAuth, async (req, res) => {
 
 /* ===== 数据备份(JSON):网站 / APP / 影视 / 文章 / 图书 / 自定义页面 / 广告 的导出与导入 ===== */
 
-const EXPORT_MODELS = { sites: Site, apps: App, media: Media, articles: Article, books: Book, customPages: CustomPage, ads: Ad };
-const KIND_LABEL = { sites: '网站数据', apps: 'APP 数据', media: '影视分享数据', articles: '文章数据', books: '图书数据', customPages: '自定义页面数据', ads: '广告数据' };
+const EXPORT_MODELS = { sites: Site, apps: App, media: Media, articles: Article, books: Book, photos: Photo, customPages: CustomPage, ads: Ad };
+const KIND_LABEL = { sites: '网站数据', apps: 'APP 数据', media: '影视分享数据', articles: '文章数据', books: '图书数据', photos: '写真数据', customPages: '自定义页面数据', ads: '广告数据' };
 // 只保留这些字段,避免导入脏数据
 const ALLOWED_FIELDS = {
   sites: ['name', 'url', 'description', 'details', 'icon', 'tags', 'screenshot', 'needVerify', 'subcategory', 'sectionOrder', 'hiddenSections', 'useGlobalSections', 'category', 'order', 'views', 'clicks', 'likes'],
@@ -128,6 +129,7 @@ const ALLOWED_FIELDS = {
   media: ['name', 'category', 'subcategory', 'poster', 'backdrop', 'description', 'details', 'year', 'region', 'type', 'director', 'cast', 'rating', 'duration', 'status', 'links', 'playLinks', 'netdiskLinks', 'tags', 'screenshots', 'usePlayer', 'sectionOrder', 'hiddenSections', 'useGlobalSections', 'order', 'enabled', 'views', 'clicks', 'likes'],
   articles: ['name', 'category', 'subcategory', 'cover', 'author', 'source', 'publishDate', 'description', 'details', 'playLinks', 'usePlayer', 'links', 'tags', 'sectionOrder', 'hiddenSections', 'useGlobalSections', 'order', 'enabled', 'views', 'clicks', 'likes'],
   books: ['name', 'category', 'subcategory', 'cover', 'covers', 'author', 'translator', 'publisher', 'source', 'publishDate', 'isbn', 'description', 'details', 'playLinks', 'usePlayer', 'netdiskLinks', 'links', 'tags', 'sectionOrder', 'hiddenSections', 'useGlobalSections', 'order', 'enabled', 'views', 'clicks', 'likes'],
+  photos: ['name', 'category', 'subcategory', 'cover', 'covers', 'images', 'author', 'model', 'location', 'source', 'publishDate', 'description', 'details', 'netdiskLinks', 'links', 'tags', 'sectionOrder', 'hiddenSections', 'useGlobalSections', 'order', 'enabled', 'views', 'clicks', 'likes'],
   customPages: ['title', 'slug', 'description', 'blocks', 'enabled', 'order', 'views'],
   ads: ['name', 'type', 'position', 'afterCategory', 'appCategory', 'scope', 'title', 'icon', 'description', 'imageUrl', 'linkUrl', 'html', 'enabled', 'startAt', 'endAt', 'closable', 'heat', 'rating', 'width', 'height', 'cardStyle', 'imageOnly', 'order', 'clicks'],
 };
@@ -299,6 +301,27 @@ router.post('/json', requireAuth, async (req, res) => {
       inserted = e.result?.insertedCount ?? inserted;
     }
     cacheClear(CACHE_PREFIX.book);
+  } else if (kind === 'photos') {
+    if (replace) await Photo.deleteMany({});
+    const existing = replace
+      ? new Set()
+      : new Set((await Photo.find().select('name category')).map((p) => `${p.name}|${p.category || ''}`));
+    const ready = docs.filter((doc) => {
+      const key = `${doc.name}|${doc.category || ''}`;
+      if (!doc.name || existing.has(key)) { skipped++; return false; }
+      existing.add(key);
+      return true;
+    });
+    try {
+      if (ready.length) {
+        const created = await Photo.insertMany(ready, { ordered: false });
+        createdIds.push(...created.map((d) => String(d._id)));
+      }
+      inserted = ready.length;
+    } catch (e) {
+      inserted = e.result?.insertedCount ?? inserted;
+    }
+    cacheClear(CACHE_PREFIX.photo);
   } else if (kind === 'customPages') {
     if (replace) await CustomPage.deleteMany({});
     const existing = replace
