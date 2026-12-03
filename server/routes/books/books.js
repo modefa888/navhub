@@ -8,6 +8,7 @@ import { cacheGet, cacheSet, cacheClear } from '../../utils/cache.js';
 import { CACHE_PREFIX } from '../../utils/cacheKeys.js';
 import { trackWap } from '../../utils/wapTrack.js';
 import { createSectionUtils } from '../../utils/sectionOrder.js';
+import { stripNetdisk } from '../../utils/netdiskAccess.js';
 
 const router = Router();
 
@@ -135,7 +136,7 @@ router.get('/', async (_req, res) => {
   ]);
   const globalOrder = normalizeBookSections(layoutDoc?.sections);
   const globalHidden = cleanHiddenSections(layoutDoc?.hiddenSections);
-  const list = docs.map((doc) => withBookSections(doc, globalOrder, globalHidden));
+  const list = docs.map((doc) => stripNetdisk(withBookSections(doc, globalOrder, globalHidden)));
   cacheSet(`${CACHE_PREFIX.book}public`, list);
   res.json(list);
 });

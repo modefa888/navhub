@@ -7,6 +7,7 @@ import { cacheGet, cacheSet, cacheClear } from '../../utils/cache.js';
 import { CACHE_PREFIX } from '../../utils/cacheKeys.js';
 import { trackWap } from '../../utils/wapTrack.js';
 import { createSectionUtils } from '../../utils/sectionOrder.js';
+import { stripNetdisk } from '../../utils/netdiskAccess.js';
 
 const router = Router();
 
@@ -78,7 +79,7 @@ router.get('/', async (_req, res) => {
   ]);
   const globalOrder = cleanSectionOrder(layoutDoc?.sections);
   const globalHidden = cleanHiddenSections(layoutDoc?.hiddenSections);
-  const apps = docs.map((doc) => withAppSections(doc, globalOrder, globalHidden));
+  const apps = docs.map((doc) => stripNetdisk(withAppSections(doc, globalOrder, globalHidden)));
   cacheSet(`${CACHE_PREFIX.app}public`, apps);
   res.json(apps);
 });

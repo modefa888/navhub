@@ -21,6 +21,7 @@ import PhotoAdmin from './PhotoAdmin.vue';
 import CustomPageAdmin from './CustomPageAdmin.vue';
 import ImageBedAdmin from './ImageBedAdmin.vue';
 import TagInput from '../common/TagInput.vue';
+import NetdiskPasswordModal from '../common/NetdiskPasswordModal.vue';
 import { marked } from 'marked';
 import { api, getToken } from '../../api.js';
 import { tagColor } from '../../utils/tagcolor.js';
@@ -44,6 +45,7 @@ watch(tab, (v) => {
   try { localStorage.setItem(ADMIN_TAB_KEY, v); } catch { /* 隐私模式忽略 */ }
 });
 const filterCat = ref('');
+const siteSearch = ref('');
 const mediaAdminRef = ref(null);
 const articleAdminRef = ref(null);
 const bookAdminRef = ref(null);
@@ -252,6 +254,10 @@ async function saveCommentSettings() {
     settingsSaving.value = false;
   }
 }
+
+// APP 条目的独立网盘加密(新建未保存时弹窗会提示先保存)
+const appNdOpen = ref(false);
+function openNetdiskSettings() { appNdOpen.value = true; }
 
 // 评论审核:全部 / 待审核 / 已隐藏 三种视图
 const cmFilter = ref('all');
@@ -560,16 +566,17 @@ async function runJsonImport() {
   }
 }
 
-// 网站列表按分类分组(叠加全局搜索关键词过滤)
-const kw = computed(() => store.keyword.trim().toLowerCase());
+// 网站列表按分类分组(叠加本页搜索框 + 顶部搜索栏的关键词过滤)
+const kw = computed(() => String(siteSearch.value || '').trim().toLowerCase());
+const headerKw = computed(() => String(store.keyword || '').trim().toLowerCase());
 function matchKw(s) {
-  if (!kw.value) return true;
-  return (
-    s.name.toLowerCase().includes(kw.value) ||
-    (s.description || '').toLowerCase().includes(kw.value) ||
-    s.url.toLowerCase().includes(kw.value) ||
-    (s.tags || []).some((t) => t.toLowerCase().includes(kw.value))
-  );
+  const terms = [kw.value, headerKw.value].filter(Boolean);
+  if (!terms.length) return true;
+  const hay = [
+    s.name, s.description, s.url, s.subcategory, s.details,
+    (s.tags || []).join(' '),
+  ].join(' ').toLowerCase();
+  return terms.every((t) => hay.includes(t));
 }
 const groupedSites = computed(() =>
   store.categories
@@ -2325,6 +2332,7 @@ watch(
 );
 // APP 分类(自由文本):列表里聚合出已有分类,支持筛选
 const appCatFilter = ref('');
+const appSearch = ref('');
 // APP 分类:目录 + 列表里实际用到的,合并(供筛选与表单提示)
 const appCatOptions = computed(() => {
   const set = new Set(store.appCategories.map((c) => c.name));
@@ -2352,10 +2360,20 @@ const appFilterOptions = computed(() => {
   });
   return out;
 });
+const appKw = computed(() => String(appSearch.value || '').trim().toLowerCase());
 const filteredApps = computed(() =>
   adminApps.value.filter((a) => {
     if (appFilterCat.value && a.category !== appFilterCat.value) return false;
     if (appFilterSub.value && (a.subcategory || '') !== appFilterSub.value) return false;
+    if (appKw.value) {
+      const hay = [
+        a.name, a.category, a.subcategory, a.platform, a.version, a.size,
+        a.description, a.details, a.downloadUrl,
+        (a.tags || []).join(' '),
+        (a.netdiskLinks || []).map((l) => `${l.label || ''} ${l.url || ''} ${l.code || ''}`).join(' '),
+      ].join(' ').toLowerCase();
+      if (!hay.includes(appKw.value)) return false;
+    }
     return true;
   })
 );
@@ -4062,6 +4080,7 @@ const LOG_TARGET_META = {
   import: { label: '数据导入', icon: '📥' },
   layout: { label: '首页布局', icon: '🧩' },
   'comment-settings': { label: '评论设置', icon: '⚙️' },
+  'netdisk-settings': { label: '网盘设置', icon: '📦' },
   auth: { label: '账号', icon: '🔑' },
   'wap-stats': { label: 'WAP 统计', icon: '📊' },
   imagebed: { label: '图床', icon: '🖼️' },
@@ -4076,7 +4095,7 @@ const LOG_TARGET_TONE = {
   'book-category': 'orange', 'book-subcategory': 'orange',
   photo: 'pink', 'photo-category': 'pink', 'photo-subcategory': 'pink',
   'custom-pages': 'indigo', 'custom-page': 'indigo', comment: 'sky',
-  import: 'indigo', layout: 'teal', 'comment-settings': 'slate', auth: 'slate',
+  import: 'indigo', layout: 'teal', 'comment-settings': 'slate', 'netdisk-settings': 'slate', auth: 'slate',
   'wap-stats': 'teal', imagebed: 'pink',
 };
 const logTone = (target) => LOG_TARGET_TONE[target] || 'slate';
@@ -4094,7 +4113,8 @@ const LOG_FILTERS = [
   { value: 'comment', label: '评论', icon: '💬', tone: 'sky' },
   { value: 'import', label: '导入导出', icon: '📥', tone: 'indigo' },
   { value: 'layout', label: '布局', icon: '🧩', tone: 'teal' },
-  { value: 'comment-settings', label: '设置', icon: '⚙️', tone: 'slate' },
+  { value: 'comment-settings', label: '评论设置', icon: '⚙️', tone: 'slate' },
+  { value: 'netdisk-settings', label: '网盘设置', icon: '📦', tone: 'slate' },
   { value: 'auth', label: '账号', icon: '🔑', tone: 'slate' },
 ];
 
@@ -4970,6 +4990,8 @@ defineExpose({ openAddSite });
       <!-- 网站 -->
       <div v-if="tab === 'sites'" class="pane">
         <div class="pane-head bar-head">
+          <input v-model="siteSearch" class="input pane-search" type="search"
+            aria-label="搜索网站" placeholder="搜名称 / 网址 / 标签 / 简介" />
           <SelectMenu v-model="filterCat" class="slim" :options="filterOptions" placeholder="全部分类" />
           <span class="hint bar-hint" title="同一分类内可拖拽 ⋮⋮ 调整网站顺序,首页卡片同步更新">
             同一分类内可拖拽 ⋮⋮ 调整网站顺序,首页卡片同步更新
@@ -5016,7 +5038,7 @@ defineExpose({ openAddSite });
           </template>
           <div v-if="!store.categories.length" class="empty">还没有分类,先到「分类」标签创建</div>
           <div v-else-if="!groupedSites.length" class="empty">
-            {{ store.keyword.trim() ? `没有匹配「${store.keyword.trim()}」的网站` : '暂无网站' }}
+            {{ (siteSearch || store.keyword).trim() ? `没有匹配「${(siteSearch || store.keyword).trim()}」的网站` : '暂无网站' }}
           </div>
         </div>
       </div>
@@ -5054,7 +5076,9 @@ defineExpose({ openAddSite });
                 <div class="meta">
                   <b>{{ s.type === 'cat' ? s.cat.name : s.name }}</b>
                   <span class="url">
-                    <template v-if="s.type === 'cat'">{{ s.cat.description || '—' }}</template>
+                    <template v-if="s.type === 'cat'">
+                      {{ s.cat.siteCount || 0 }} 个网站<template v-if="s.cat.description"> · {{ s.cat.description }}</template>
+                    </template>
                     <template v-else-if="s.type === 'mediacat'">
                       {{ mediaCountOf(s.name) }} 部影视<template v-if="s.meta.description"> · {{ s.meta.description }}</template>
                     </template>
@@ -5342,6 +5366,8 @@ defineExpose({ openAddSite });
       <!-- APP 推荐 -->
       <div v-if="tab === 'apps'" class="pane">
         <div class="pane-head bar-head">
+          <input v-model="appSearch" class="input pane-search" type="search"
+            aria-label="搜索 APP" placeholder="搜名称 / 平台 / 标签 / 简介" />
           <SelectMenu v-model="appCatFilter" class="slim" :options="appFilterOptions" placeholder="全部分类" />
           <span class="hint bar-hint" title="按一级分类分组显示;同一分类内可拖拽 ⋮⋮ 调整 APP 顺序,详情页同步更新">
             按分类分组显示;同一分类内可拖拽 ⋮⋮ 调整 APP 顺序
@@ -5390,7 +5416,7 @@ defineExpose({ openAddSite });
             <span class="hint">如果是刚更新代码,请重启 Node 服务后再试</span>
           </div>
           <div v-else-if="!groupedApps.length" class="empty">
-            {{ adminApps.length ? '该分类下还没有 APP' : '还没有推荐 APP,点击右上角按钮添加' }}
+            {{ appSearch.trim() ? `没有匹配「${appSearch.trim()}」的 APP` : (adminApps.length ? '该分类下还没有 APP' : '还没有推荐 APP,点击右上角按钮添加') }}
           </div>
         </div>
       </div>
@@ -7637,7 +7663,10 @@ defineExpose({ openAddSite });
         <div class="field link-module">
           <div class="label-row">
             <label>网盘链接(可选)</label>
-            <button type="button" class="btn small" @click="addAppNetdisk">＋ 添加网盘</button>
+            <span class="nd-field-actions">
+              <button type="button" class="btn small" title="为本条 APP 单独设置网盘访问密码" @click="openNetdiskSettings">🔒 加密设置</button>
+              <button type="button" class="btn small" @click="addAppNetdisk">＋ 添加网盘</button>
+            </span>
           </div>
           <p class="hint">与下载地址独立展示；支持百度网盘 / 夸克 / 阿里云盘等，可带提取码</p>
           <div v-for="(l, i) in appForm.netdiskLinks" :key="'nd' + i" class="row link-row">
@@ -7948,6 +7977,10 @@ defineExpose({ openAddSite });
 
   <!-- 自定义二次确认弹窗 -->
   <ConfirmDialog ref="confirmRef" />
+
+  <!-- APP 条目独立网盘加密 -->
+  <NetdiskPasswordModal v-if="appNdOpen" type="app" :id="appForm._id" :title="appForm.name"
+    @close="appNdOpen = false" @saved="appNdOpen = false" />
 </template>
 
 <style scoped>
@@ -7978,7 +8011,13 @@ defineExpose({ openAddSite });
 }
 /* 工具条:筛选/提示/添加按钮一行显示,添加入口固定在右侧 */
 .bar-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.nd-settings-card { display: flex; flex-direction: column; gap: 14px; padding: 18px; border-radius: 16px; border: 1px solid var(--border); background: var(--card); max-width: 820px; }
+.nd-settings-modal { max-width: 620px; }
+.nd-field-actions { display: inline-flex; align-items: center; gap: 6px; }
+.nd-settings-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+
 .bar-head .slim { flex: none; width: 220px; }
+.pane-search { flex: 0 0 220px; width: 220px; }
 .bar-hint {
   flex: 1; min-width: 0;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -8006,6 +8045,7 @@ defineExpose({ openAddSite });
 @media (max-width: 760px) {
   .ad-head-hint, .bar-hint { display: none; }
   .bar-head .slim { width: 150px; }
+  .pane-search { flex-basis: 150px; width: 150px; }
   .ad-head { flex-wrap: wrap; }
 }
 

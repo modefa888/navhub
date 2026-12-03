@@ -6,6 +6,7 @@ import { auditHint } from '../../middleware/audit.js';
 import { cacheGet, cacheSet, cacheClear } from '../../utils/cache.js';
 import { GLOBAL_CACHE_PREFIX } from '../../utils/cacheKeys.js';
 import { cleanCustomPageBlocks, cleanPageText } from '../../utils/customPageBlocks.js';
+import { stripNetdiskBlockList, stripNetdiskBlocks } from '../../utils/netdiskAccess.js';
 
 const router = Router();
 const CACHE_PREFIX = GLOBAL_CACHE_PREFIX.customPages;
@@ -46,7 +47,7 @@ async function slugTaken(slug, excludeId = '') {
 router.get('/', async (_req, res) => {
   const cached = cacheGet(PUBLIC_LIST_KEY);
   if (cached) return res.json(cached);
-  const list = await CustomPage.find({ enabled: true }).sort({ order: 1, createdAt: 1 }).lean();
+  const list = stripNetdiskBlockList(await CustomPage.find({ enabled: true }).sort({ order: 1, createdAt: 1 }).lean());
   cacheSet(PUBLIC_LIST_KEY, list);
   res.json(list);
 });
@@ -64,7 +65,7 @@ router.get('/by-slug/:slug', async (req, res) => {
   const doc = await CustomPage.findOne({ slug, enabled: true }).lean();
   if (!doc) return res.status(404).json({ message: '页面不存在或已下线' });
   await CustomPage.updateOne({ _id: doc._id }, { $inc: { views: 1 } });
-  res.json({ ...doc, views: (doc.views || 0) + 1 });
+  res.json({ ...stripNetdiskBlocks(doc), views: (doc.views || 0) + 1 });
 });
 
 // 新建页面

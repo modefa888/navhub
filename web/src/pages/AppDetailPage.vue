@@ -9,12 +9,14 @@ import { marked } from 'marked';
 import AppCard from '../components/apps/AppCard.vue';
 import CommentSection from '../components/comments/CommentSection.vue';
 import AdZone from '../components/ads/AdZone.vue';
+import NetdiskGate from '../components/common/NetdiskGate.vue';
 
 const props = defineProps({ app: { type: Object, required: true } });
 
 const shotList = computed(() => (props.app.screenshots || []).filter(Boolean));
 const shotCount = computed(() => shotList.value.length);
 const netdiskLinks = computed(() => (props.app.netdiskLinks || []).filter((l) => l?.url));
+const netdiskCount = computed(() => Math.max(Number(props.app.netdiskCount || 0), netdiskLinks.value.length));
 const brokenShots = ref({});   // 加载失败的图片不再显示破图占位
 const markShotBroken = (src) => { if (src) brokenShots.value[src] = true; };
 const detailsHtml = computed(() => (props.app.details ? marked.parse(props.app.details) : ''));
@@ -383,27 +385,31 @@ watch(
     </section>
 
     <!-- 网盘资源:一行一个卡片,按服务商区分图标,地址默认隐藏 -->
-    <section v-if="section === 'netdisk' && netdiskLinks.length" class="netdisk-block">
+    <section v-if="section === 'netdisk' && netdiskCount" class="netdisk-block">
       <header class="sec-head">
-        <h2>网盘资源</h2><span class="count">{{ netdiskLinks.length }} 个网盘</span>
+        <h2>网盘资源</h2><span class="count">{{ netdiskCount }} 个网盘</span>
         <span class="sec-tip">点击卡片新窗口打开 · 复制按钮可复制完整链接</span>
       </header>
-      <div class="netdisk-list">
-        <div v-for="(l, i) in netdiskLinks" :key="i" class="netdisk-row"
-          :style="{ '--dk-c1': netdiskMeta(l).c1, '--dk-c2': netdiskMeta(l).c2 }">
-          <button class="netdisk-open" @click="openNetdisk(l)">
-            <span class="dk-icon">{{ netdiskMeta(l).icon }}</span>
-            <span class="dk-body">
-              <b>{{ l.label || netdiskMeta(l).name }}</b>
-              <small>{{ netdiskMeta(l).name }} · 点击打开</small>
-            </span>
-            <span v-if="l.code" class="dk-code">提取码 {{ l.code }}</span>
-            <span class="dk-go">↗</span>
-          </button>
-          <button class="dk-copy" :title="l.code ? '复制网盘链接和提取码' : '复制网盘链接'"
-            @click="copyNetdisk(l)">📋 复制</button>
-        </div>
-      </div>
+      <NetdiskGate type="app" :id="app._id" :count="netdiskCount" :fallback-links="netdiskLinks">
+        <template #default="{ links: diskLinks }">
+          <div class="netdisk-list">
+            <div v-for="(l, i) in diskLinks" :key="i" class="netdisk-row"
+              :style="{ '--dk-c1': netdiskMeta(l).c1, '--dk-c2': netdiskMeta(l).c2 }">
+              <button class="netdisk-open" @click="openNetdisk(l)">
+                <span class="dk-icon">{{ netdiskMeta(l).icon }}</span>
+                <span class="dk-body">
+                  <b>{{ l.label || netdiskMeta(l).name }}</b>
+                  <small>{{ netdiskMeta(l).name }} · 点击打开</small>
+                </span>
+                <span v-if="l.code" class="dk-code">提取码 {{ l.code }}</span>
+                <span class="dk-go">↗</span>
+              </button>
+              <button class="dk-copy" :title="l.code ? '复制网盘链接和提取码' : '复制网盘链接'"
+                @click="copyNetdisk(l)">📋 复制</button>
+            </div>
+          </div>
+        </template>
+      </NetdiskGate>
     </section>
 
     <!-- 运行截图轮播 -->

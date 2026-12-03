@@ -12,6 +12,7 @@ import { marked } from 'marked';
 import SelectMenu from '../common/SelectMenu.vue';
 import TagInput from '../common/TagInput.vue';
 import ConfirmDialog from '../common/ConfirmDialog.vue';
+import NetdiskPasswordModal from '../common/NetdiskPasswordModal.vue';
 import MediaCard from '../media/MediaCard.vue';
 
 // 管理面板「影视」页:影视条目 CRUD(分类目录在「分类」页维护,与 APP 一致)
@@ -695,6 +696,9 @@ function removeLink(i) { form.links.splice(i, 1); if (!form.links.length) addLin
 function addPlayLink() { form.playLinks.push(emptyPlayLink()); }
 function removePlayLink(i) { form.playLinks.splice(i, 1); if (!form.playLinks.length) addPlayLink(); }
 function addNetdisk() { form.netdiskLinks.push(emptyNetdisk()); }
+// 当前影视条目的独立网盘加密(新建未保存时弹窗会提示先保存)
+const ndTargetOpen = ref(false);
+function openNetdiskSettings() { ndTargetOpen.value = true; }
 function removeNetdisk(i) { form.netdiskLinks.splice(i, 1); if (!form.netdiskLinks.length) addNetdisk(); }
 
 const preview = computed(() => ({
@@ -953,7 +957,10 @@ defineExpose({ load });
           <div class="field link-module">
             <div class="label-row">
               <label>③ 网盘链接</label>
-              <button type="button" class="btn small" @click="addNetdisk">＋ 添加网盘</button>
+              <span class="nd-field-actions">
+                <button type="button" class="btn small" title="为本条影视单独设置网盘访问密码" @click="openNetdiskSettings">🔒 加密设置</button>
+                <button type="button" class="btn small" @click="addNetdisk">＋ 添加网盘</button>
+              </span>
             </div>
             <p class="hint">百度网盘 / 夸克 / 阿里云盘等,独立展示并可带提取码</p>
             <div v-for="(l, i) in form.netdiskLinks" :key="'n' + i" class="row link-row">
@@ -1153,6 +1160,10 @@ defineExpose({ load });
       </div>
     </div>
   </Teleport>
+
+  <!-- 本条目独立网盘加密 -->
+  <NetdiskPasswordModal v-if="ndTargetOpen" type="media" :id="form._id" :title="form.name"
+    @close="ndTargetOpen = false" @saved="ndTargetOpen = false" />
 </template>
 
 <style scoped>
@@ -1224,6 +1235,7 @@ defineExpose({ load });
 .icon-preview .ph { font-size: 16px; opacity: 0.6; }
 .label-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
 .label-row label { margin-bottom: 0; }
+.nd-field-actions { display: inline-flex; align-items: center; gap: 6px; }
 .link-row { gap: 6px; margin-bottom: 6px; }
 .label-input { flex: 0 0 130px; }
 .code-input { flex: 0 0 78px; }

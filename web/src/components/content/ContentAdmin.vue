@@ -6,6 +6,7 @@ import { marked } from 'marked';
 import SelectMenu from '../common/SelectMenu.vue';
 import TagInput from '../common/TagInput.vue';
 import ConfirmDialog from '../common/ConfirmDialog.vue';
+import NetdiskPasswordModal from '../common/NetdiskPasswordModal.vue';
 import { CONTENT_KINDS } from './contentConfig.js';
 import {
   normalizeSections as normalizeSectionsBase,
@@ -665,6 +666,9 @@ function removeLink(i) { form.links.splice(i, 1); if (!form.links.length) addLin
 function addPlayLink() { form.playLinks.push(emptyPlayLink()); }
 function removePlayLink(i) { form.playLinks.splice(i, 1); if (!form.playLinks.length) addPlayLink(); }
 function addNetdisk() { form.netdiskLinks.push(emptyNetdisk()); }
+// 当前条目的独立网盘加密(新建未保存时弹窗会提示先保存)
+const ndTargetOpen = ref(false);
+function openNetdiskSettings() { ndTargetOpen.value = true; }
 function removeNetdisk(i) { form.netdiskLinks.splice(i, 1); if (!form.netdiskLinks.length) addNetdisk(); }
 
 /* ===== 模块顺序拖拽 ===== */
@@ -934,7 +938,10 @@ defineExpose({ load });
           <div v-if="cfg.netdisk" class="field link-module">
             <div class="label-row">
               <label>📦 网盘链接</label>
-              <button type="button" class="btn small" @click="addNetdisk">＋ 添加网盘</button>
+              <span class="nd-field-actions">
+                <button type="button" class="btn small" title="为本条内容单独设置网盘访问密码" @click="openNetdiskSettings">🔒 加密设置</button>
+                <button type="button" class="btn small" @click="addNetdisk">＋ 添加网盘</button>
+              </span>
             </div>
             <p class="hint">百度网盘 / 夸克 / 阿里云盘等，独立展示并可带提取码</p>
             <div v-for="(l, i) in form.netdiskLinks" :key="'n' + i" class="row link-row">
@@ -1108,6 +1115,10 @@ defineExpose({ load });
         </div>
       </div>
     </Teleport>
+
+    <!-- 本条目独立网盘加密 -->
+    <NetdiskPasswordModal v-if="ndTargetOpen" :type="kind" :id="form._id" :title="form.name || form.title || ''"
+      @close="ndTargetOpen = false" @saved="ndTargetOpen = false" />
   </div>
 </template>
 
@@ -1179,6 +1190,7 @@ defineExpose({ load });
 .row { display: flex; gap: 8px; margin-bottom: 12px; }
 .label-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
 .label-row label { margin-bottom: 0; }
+.nd-field-actions { display: inline-flex; align-items: center; gap: 6px; }
 .icon-row { align-items: center; }
 .icon-preview { width: 40px; height: 40px; flex: none; border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; background: var(--bg-soft); }
 .icon-preview img { width: 100%; height: 100%; object-fit: cover; }

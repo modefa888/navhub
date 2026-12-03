@@ -10,6 +10,7 @@ import MediaCard from '../components/media/MediaCard.vue';
 import MediaPlayer from '../components/media/MediaPlayer.vue';
 import CommentSection from '../components/comments/CommentSection.vue';
 import AdZone from '../components/ads/AdZone.vue';
+import NetdiskGate from '../components/common/NetdiskGate.vue';
 
 const props = defineProps({ media: { type: Object, required: true } });
 
@@ -44,13 +45,14 @@ const brokenShots = ref({});   // 加载失败的图片不再显示破图占位
 const markShotBroken = (src) => { if (src) brokenShots.value[src] = true; };
 const links = computed(() => (props.media.links || []).filter((l) => l?.url));   // 分享链接
 const playLinks = computed(() => (props.media.playLinks || []).filter((l) => l?.url)); // 直接播放链接
-const netdiskLinks = computed(() => (props.media.netdiskLinks || []).filter((l) => l?.url)); // 网盘链接
+const netdiskLinks = computed(() => (props.media.netdiskLinks || []).filter((l) => l?.url)); // 网盘链接(公开接口不带地址)
+const netdiskCount = computed(() => Math.max(Number(props.media.netdiskCount || 0), netdiskLinks.value.length));
 // 播放源只来自「直接当前页面播放」模块;分享链接即使勾选 usePlayer 也不会被复用
 const playerSources = computed(() => playLinks.value);
 // 两个播放按钮共用同一文案:取「在线播放」第一条的标题,与下方列表/播放器保持一致
 const playButtonText = computed(() => playerSources.value.length
   ? `▶ ${playerSources.value[0].label || '立即播放'}`
-  : (links.value.length || netdiskLinks.value.length ? '▶ 查看资源' : '暂无资源链接'));
+  : (links.value.length || netdiskCount.value ? '▶ 查看资源' : '暂无资源链接'));
 const inlinePlayer = computed(() => Boolean(props.media.usePlayer) && playerSources.value.length > 0);
 const playerRef = ref(null);
 
@@ -394,7 +396,7 @@ watch(() => props.media._id, () => {
             <span v-if="media.cast"><b>主演</b>{{ media.cast }}</span>
           </div>
         </div>
-        <button class="primary-cta" :disabled="!playerSources.length && !links.length && !netdiskLinks.length" @click="startPlay">
+        <button class="primary-cta" :disabled="!playerSources.length && !links.length && !netdiskCount" @click="startPlay">
           {{ playButtonText }}
         </button>
       </div>
@@ -444,27 +446,31 @@ watch(() => props.media._id, () => {
       </section>
 
       <!-- 网盘资源:单列大卡片,图标按网盘类型区分,地址默认隐藏 -->
-      <section v-if="section === 'netdisk' && netdiskLinks.length" class="links-block netdisk-block">
+      <section v-if="section === 'netdisk' && netdiskCount" class="links-block netdisk-block">
         <header class="sec-head">
-          <h2>网盘资源</h2><span class="count">{{ netdiskLinks.length }} 个网盘</span>
+          <h2>网盘资源</h2><span class="count">{{ netdiskCount }} 个网盘</span>
           <span class="sec-tip">点击卡片新窗口打开 · 复制按钮可复制完整链接</span>
         </header>
-        <div class="netdisk-list">
-          <div v-for="(l, i) in netdiskLinks" :key="i" class="netdisk-row"
-            :style="{ '--dk-c1': netdiskMeta(l).c1, '--dk-c2': netdiskMeta(l).c2 }">
-            <button class="netdisk-open" @click="openLink(l)">
-              <span class="dk-icon">{{ netdiskMeta(l).icon }}</span>
-              <span class="dk-body">
-                <b>{{ l.label || netdiskMeta(l).name }}</b>
-                <small>{{ netdiskMeta(l).name }} · 点击打开</small>
-              </span>
-              <span v-if="l.code" class="dk-code">提取码 {{ l.code }}</span>
-              <span class="dk-go">↗</span>
-            </button>
-            <button class="dk-copy" :title="l.code ? '复制网盘链接和提取码' : '复制网盘链接'"
-              @click="copyResource(l, true)">📋 复制</button>
-          </div>
-        </div>
+        <NetdiskGate type="media" :id="media._id" :count="netdiskCount" :fallback-links="netdiskLinks">
+          <template #default="{ links: diskLinks }">
+            <div class="netdisk-list">
+              <div v-for="(l, i) in diskLinks" :key="i" class="netdisk-row"
+                :style="{ '--dk-c1': netdiskMeta(l).c1, '--dk-c2': netdiskMeta(l).c2 }">
+                <button class="netdisk-open" @click="openLink(l)">
+                  <span class="dk-icon">{{ netdiskMeta(l).icon }}</span>
+                  <span class="dk-body">
+                    <b>{{ l.label || netdiskMeta(l).name }}</b>
+                    <small>{{ netdiskMeta(l).name }} · 点击打开</small>
+                  </span>
+                  <span v-if="l.code" class="dk-code">提取码 {{ l.code }}</span>
+                  <span class="dk-go">↗</span>
+                </button>
+                <button class="dk-copy" :title="l.code ? '复制网盘链接和提取码' : '复制网盘链接'"
+                  @click="copyResource(l, true)">📋 复制</button>
+              </div>
+            </div>
+          </template>
+        </NetdiskGate>
       </section>
 
       <!-- Markdown 详情 -->
@@ -510,7 +516,7 @@ watch(() => props.media._id, () => {
 
       <div v-if="section === 'actions'" class="actions">
         <button class="btn primary"
-          :disabled="!playerSources.length && !links.length && !netdiskLinks.length" @click="startPlay">
+          :disabled="!playerSources.length && !links.length && !netdiskCount" @click="startPlay">
           {{ playButtonText }}
         </button>
         <button class="btn like" :class="{ liked }" @click="doLike">

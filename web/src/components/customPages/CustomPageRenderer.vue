@@ -4,6 +4,7 @@ import { computed } from 'vue';
 import { marked } from 'marked';
 import MediaPlayer from '../media/MediaPlayer.vue';
 import NetdiskLinks from '../common/NetdiskLinks.vue';
+import NetdiskGate from '../common/NetdiskGate.vue';
 import CommentSection from '../comments/CommentSection.vue';
 import Carousel from './Carousel.vue';
 import { store } from '../../store.js';
@@ -17,6 +18,8 @@ const props = defineProps({
 const safeBlocks = computed(() => (Array.isArray(props.blocks) ? props.blocks : []).filter((b) => b?.type));
 
 const itemsOf = (block) => (Array.isArray(block?.data?.items) ? block.data.items.filter((x) => x?.url) : []);
+// 公开页面的网盘区块只带数量,真实链接由密码闸门向后端取
+const netdiskCountOf = (block) => Math.max(Number(block?.data?.netdiskCount || 0), itemsOf(block).length);
 const imageColumns = (block) => [2, 3, 4].includes(Number(block?.data?.columns)) ? Number(block.data.columns) : 3;
 const carouselOrientation = (block) => (block?.data?.orientation === 'portrait' ? 'portrait' : 'landscape');
 // 选中已有广告时优先用广告实时数据（广告改动会同步）；广告下架/删除则回退到保存时的快照
@@ -102,10 +105,14 @@ function hostOf(url) {
       </template>
 
       <!-- 网盘资源 -->
-      <template v-else-if="block.type === 'netdisk' && itemsOf(block).length">
-        <h2 class="cp-title">📦 网盘资源</h2>
+      <template v-else-if="block.type === 'netdisk' && netdiskCountOf(block)">
+        <h2 class="cp-title">📦 网盘资源 <small class="cp-netdisk-count">{{ netdiskCountOf(block) }} 个网盘</small></h2>
         <div class="cp-panel">
-          <NetdiskLinks :links="itemsOf(block)" />
+          <NetdiskGate type="page" :id="page._id" :count="netdiskCountOf(block)" :fallback-links="itemsOf(block)">
+            <template #default="{ links: diskLinks }">
+              <NetdiskLinks :links="diskLinks" />
+            </template>
+          </NetdiskGate>
         </div>
       </template>
 
@@ -174,6 +181,7 @@ function hostOf(url) {
 .cp-block { margin-bottom: 20px; }
 .cp-block:empty { display: none; }
 .cp-title { font-size: 17px; margin: 0 0 12px; }
+.cp-netdisk-count { font-size: 12px; font-weight: 400; color: var(--text-soft); margin-left: 6px; }
 .cp-comments { padding: 18px; border-radius: 16px; border: 1px solid var(--border); background: var(--card); }
 .cp-hint { padding: 18px; font-size: 13px; color: var(--text-soft); text-align: center; border: 1px dashed var(--border); border-radius: 16px; }
 .cp-panel {

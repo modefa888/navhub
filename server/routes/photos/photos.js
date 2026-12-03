@@ -8,6 +8,7 @@ import { cacheGet, cacheSet, cacheClear } from '../../utils/cache.js';
 import { CACHE_PREFIX } from '../../utils/cacheKeys.js';
 import { trackWap } from '../../utils/wapTrack.js';
 import { createSectionUtils } from '../../utils/sectionOrder.js';
+import { stripNetdisk } from '../../utils/netdiskAccess.js';
 
 const router = Router();
 
@@ -133,7 +134,7 @@ router.get('/', async (_req, res) => {
   ]);
   const globalOrder = normalizePhotoSections(layoutDoc?.sections);
   const globalHidden = cleanHiddenSections(layoutDoc?.hiddenSections);
-  const list = docs.map((doc) => withPhotoSections(doc, globalOrder, globalHidden));
+  const list = docs.map((doc) => stripNetdisk(withPhotoSections(doc, globalOrder, globalHidden)));
   cacheSet(`${CACHE_PREFIX.photo}public`, list);
   res.json(list);
 });

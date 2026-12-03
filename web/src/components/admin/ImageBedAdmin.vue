@@ -324,7 +324,8 @@ defineExpose({ load });
               <button type="button" class="btn small" :disabled="row.testing" @click="testProvider(row)">测试</button>
             </div>
             <div v-if="row.id === 'imgbb'" class="setting-line">
-              <input v-model="row.apiKey" class="input" type="password" autocomplete="new-password"
+              <input v-model="row.apiKey" class="input secret-input" type="text"
+                autocomplete="off" autocapitalize="off" spellcheck="false"
                 placeholder="ImgBB API Key（从 https://api.imgbb.com/ 获取）" />
             </div>
             <div v-if="row.lastError" class="setting-error hint">{{ row.lastError }}</div>
@@ -410,6 +411,8 @@ defineExpose({ load });
 .setting-line + .setting-line { margin-top: 7px; }
 .setting-name { flex: 1; font-size: 13px; font-weight: 600; }
 .setting-line .input { flex: 1; min-width: 0; padding: 7px 10px; font-size: 13px; }
+/* API Key 不是账号密码，避免浏览器弹出「更新密码」 */
+.secret-input { -webkit-text-security: disc; text-security: disc; }
 .status { padding: 2px 8px; border-radius: 99px; font-size: 11px; background: var(--accent-soft); color: var(--text-soft); }
 .status.ok { background: #2ecc7122; color: #27ae60; }
 .status.bad { background: #e74c3c22; color: var(--danger); }

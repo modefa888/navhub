@@ -5,6 +5,7 @@ import { api } from '../api.js';
 import { tagColor } from '../utils/tagcolor.js';
 import { categoryPath } from '../utils/categoryRoute.js';
 import NetdiskLinks from '../components/common/NetdiskLinks.vue';
+import NetdiskGate from '../components/common/NetdiskGate.vue';
 import { marked } from 'marked';
 import MediaPlayer from '../components/media/MediaPlayer.vue';
 import CommentSection from '../components/comments/CommentSection.vue';
@@ -97,6 +98,8 @@ const playLinks = computed(() => (props.item.playLinks || []).filter((l) => l?.u
 const inlinePlayer = computed(() => Boolean(props.item.usePlayer) && playLinks.value.length > 0);
 // 网盘资源：图书 / 写真配置启用；提取码与链接一起展示，点击卡片计入点击数
 const netdiskLinks = computed(() => (props.item.netdiskLinks || []).filter((l) => l?.url));
+// 公开接口只返回数量;后台/旧缓存仍可能有完整 links,取二者较大值
+const netdiskCount = computed(() => Math.max(Number(props.item.netdiskCount || 0), netdiskLinks.value.length));
 const links = computed(() => (props.item.links || []).filter((l) => l?.url));
 const tags = computed(() => (props.item.tags || []).filter(Boolean));
 
@@ -402,9 +405,13 @@ watch(() => props.item._id, () => {
         </section>
 
         <!-- 网盘资源：图书/写真启用，卡片展示复用公共组件 -->
-        <section v-if="cfg.netdisk && section === 'netdisk' && netdiskLinks.length" class="netdisk-block">
-          <h2 class="sec-title">📦 网盘资源 <span class="netdisk-count">{{ netdiskLinks.length }} 个网盘</span></h2>
-          <NetdiskLinks :links="netdiskLinks" :on-action="trackClick" />
+        <section v-if="cfg.netdisk && section === 'netdisk' && netdiskCount" class="netdisk-block">
+          <h2 class="sec-title">📦 网盘资源 <span class="netdisk-count">{{ netdiskCount }} 个网盘</span></h2>
+          <NetdiskGate :type="kind" :id="item._id" :count="netdiskCount" :fallback-links="netdiskLinks">
+            <template #default="{ links: diskLinks }">
+              <NetdiskLinks :links="diskLinks" :on-action="trackClick" />
+            </template>
+          </NetdiskGate>
         </section>
 
         <!-- 参考链接 / 写真下载地址 -->

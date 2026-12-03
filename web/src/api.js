@@ -239,6 +239,14 @@ export const api = {
   deleteComment: (id) => request(`/api/comments/${id}`, { method: 'DELETE' }),
   setCommentStatus: (id, status) => request(`/api/comments/${id}/status`, { method: 'PATCH', body: { status } }),
 
+  // 网盘密码:按条目独立配置,公开数据只有数量,验证本条目密码后才从后端取真实链接
+  netdiskAccess: ({ type, id }) =>
+    request(`/api/netdisk/access?${new URLSearchParams({ type: type || '', id: id || '' })}`),
+  adminNetdiskAccess: ({ type, id }) =>
+    request(`/api/netdisk/access/admin?${new URLSearchParams({ type: type || '', id: id || '' })}`),
+  saveNetdiskAccess: (body) => request('/api/netdisk/access', { method: 'PUT', body, silent: true }),
+  unlockNetdisk: (body) => request('/api/netdisk/unlock', { method: 'POST', body }),
+
   // 数据备份(JSON):网站 / APP / 广告 的导出与导入
   importJson: (kind, items, mode, categories) =>
     request('/api/import/json', { method: 'POST', body: { kind, items, mode, categories } }),

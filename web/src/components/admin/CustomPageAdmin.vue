@@ -6,6 +6,7 @@ import { showToast } from '../../store.js';
 import { api } from '../../api.js';
 import ConfirmDialog from '../common/ConfirmDialog.vue';
 import SelectMenu from '../common/SelectMenu.vue';
+import NetdiskPasswordModal from '../common/NetdiskPasswordModal.vue';
 import CustomPageRenderer from '../customPages/CustomPageRenderer.vue';
 import {
   BLOCK_CONFIG, BLOCK_TYPES, CAROUSEL_ORIENTATIONS, AD_POSITIONS, AD_POSITION_LABELS,
@@ -29,6 +30,9 @@ const loading = ref(false);
 const keyword = ref('');
 const modalOpen = ref(false);
 const previewOpen = ref(false);
+// 本页面的独立网盘加密(新建未保存时弹窗会提示先保存)
+const ndTargetOpen = ref(false);
+function openNetdiskSettings() { ndTargetOpen.value = true; }
 const saving = ref(false);
 const slugTouched = ref(false);
 
@@ -366,6 +370,8 @@ defineExpose({ load });
           <div class="field"><label>页面路径</label><input v-model="form.slug" class="input" maxlength="80" placeholder="my-reading-list" @input="slugTouched = true" /></div>
           <div class="field"><label>简介</label><input v-model="form.description" class="input" maxlength="500" placeholder="可选，用于未设置头部横幅时的说明" /></div>
           <label class="cp-enable"><input type="checkbox" v-model="form.enabled" /> 上线显示</label>
+          <button type="button" class="btn small" title="为本页面单独设置网盘访问密码"
+            @click="openNetdiskSettings">🔒 本页网盘加密</button>
         </div>
         <p class="hint cp-path-hint">访问地址：<code>/p/{{ slugify(form.slug) || 'your-slug' }}</code>（保存后生效）</p>
 
@@ -572,6 +578,10 @@ defineExpose({ load });
         </div>
       </div>
     </Teleport>
+
+    <!-- 本页面独立网盘加密 -->
+    <NetdiskPasswordModal v-if="ndTargetOpen" type="page" :id="form._id" :title="form.title"
+      @close="ndTargetOpen = false" @saved="ndTargetOpen = false" />
   </div>
 </template>
 

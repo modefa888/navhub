@@ -17,6 +17,10 @@ const SKIP_PATHS = [
   /^\/api\/photos\/[^/]+\/(view|click|like)$/,
   /^\/api\/ads\/[^/]+\/click$/,
   /^\/api\/comments(\/[^/]+\/like)?$/,
+  /^\/api\/netdisk\/unlock$/,
+  // 密码配置请求体含明文密码,不写入操作日志
+  /^\/api\/netdisk\/access$/,
+  /^\/api\/netdisk-settings$/,
   /^\/api\/captcha/,
   /^\/api\/oplogs/,
   /^\/api\/auth\/login$/,
@@ -49,6 +53,7 @@ const RESOURCES = {
   import: { key: 'import', label: '数据导入', icon: '📥' },
   layout: { key: 'layout', label: '首页布局', icon: '🧩' },
   'comment-settings': { key: 'comment-settings', label: '评论设置', icon: '⚙️' },
+  'netdisk-settings': { key: 'netdisk-settings', label: '网盘设置', icon: '📦' },
   auth: { key: 'auth', label: '账号', icon: '🔑' },
   'wap-stats': { key: 'wap-stats', label: 'WAP 统计', icon: '📊' },
   imagebed: { key: 'imagebed', label: '图床', icon: '🖼️' },

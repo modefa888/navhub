@@ -30,6 +30,8 @@ import commentSettingsRoutes from './comments/commentSettings.js';
 import opLogRoutes from './system/oplogs.js';
 import wapStatsRoutes from './system/wapStats.js';
 import imagebedRoutes from './system/imagebed.js';
+import netdiskSettingsRoutes from './system/netdiskSettings.js';
+import netdiskRoutes from './netdisk/netdisk.js';
 
 // 所有业务路由统一挂在 /api 下,路径与拆分前保持一致
 const router = Router();
@@ -63,5 +65,7 @@ router.use('/comment-settings', commentSettingsRoutes);
 router.use('/oplogs', opLogRoutes);
 router.use('/wap-stats', wapStatsRoutes);
 router.use('/imagebed', imagebedRoutes);
+router.use('/netdisk-settings', netdiskSettingsRoutes);
+router.use('/netdisk', netdiskRoutes);
 
 export default router;
