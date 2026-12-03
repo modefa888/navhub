@@ -17,10 +17,24 @@ const props = defineProps({
 });
 
 const { isClosed, closeAd } = useAdClose(computed(() => (props.override ? [props.ad] : null)));
-const visible = computed(() => !isClosed(props.ad));
 
-const imageOk = ref(!!props.ad.imageUrl);
-watch(() => props.ad.imageUrl, (v) => { imageOk.value = !!v; });
+// 图片卡片广告:先预加载成功再渲染整张卡片,避免刷新时先露出空卡壳和「广告」角标
+// 没有图片地址的纯文字卡片不受影响,直接显示
+const imageReady = ref(false);
+watch(
+  () => props.ad.imageUrl,
+  (url) => {
+    imageReady.value = false;
+    if (!url) { imageReady.value = true; return; }
+    const probe = new Image();
+    probe.onload = () => { if (props.ad.imageUrl === url) imageReady.value = true; };
+    probe.onerror = () => { if (props.ad.imageUrl === url) imageReady.value = false; };
+    probe.src = url;
+  },
+  { immediate: true }
+);
+
+const visible = computed(() => !isClosed(props.ad) && imageReady.value);
 const fallbackChar = computed(() => (props.ad.title || props.ad.name || '广').trim().charAt(0).toUpperCase());
 
 // 三种"封面 + 正文"外观(影视/文章/图书)共用一套模板,差异由配置驱动。
@@ -67,12 +81,12 @@ function onCardClick(e) {
     <!-- 网站:横向小卡片 -->
     <template v-if="kind === 'site'">
       <template v-if="ad.imageOnly">
-        <img v-if="ad.imageUrl && imageOk" class="cover" :src="ad.imageUrl" alt="" loading="lazy" @error="imageOk = false" />
+        <img v-if="ad.imageUrl && imageReady" class="cover" :src="ad.imageUrl" alt="" loading="lazy" @error="imageReady = false" />
         <span v-else class="image-fallback">广告</span>
       </template>
       <template v-else>
         <span class="thumb">
-          <img v-if="ad.imageUrl && imageOk" :src="ad.imageUrl" alt="" loading="lazy" @error="imageOk = false" />
+          <img v-if="ad.imageUrl && imageReady" :src="ad.imageUrl" alt="" loading="lazy" @error="imageReady = false" />
           <span v-else class="fallback">{{ fallbackChar }}</span>
         </span>
         <span class="info">
@@ -88,12 +102,12 @@ function onCardClick(e) {
     <!-- APP:16:9 封面 + 图标 + 元信息 -->
     <template v-else-if="kind === 'app'">
       <div class="cover">
-        <img v-if="ad.imageUrl && imageOk" :src="ad.imageUrl" alt="" loading="lazy" @error="imageOk = false" />
+        <img v-if="ad.imageUrl && imageReady" :src="ad.imageUrl" alt="" loading="lazy" @error="imageReady = false" />
         <div v-else class="cover-empty"><span>📢</span></div>
       </div>
       <div class="body">
         <span class="icon">
-          <img v-if="ad.imageUrl && imageOk" :src="ad.imageUrl" alt="" loading="lazy" referrerpolicy="no-referrer" @error="imageOk = false" />
+          <img v-if="ad.imageUrl && imageReady" :src="ad.imageUrl" alt="" loading="lazy" referrerpolicy="no-referrer" @error="imageReady = false" />
           <span v-else class="fb">{{ fallbackChar }}</span>
         </span>
         <div class="meta">
@@ -112,8 +126,8 @@ function onCardClick(e) {
 
     <!-- 影视 / 文章 / 图书:封面 + 正文 -->
     <template v-else-if="isPoster">
-      <div class="cover" :class="{ 'cover-empty': !ad.imageUrl || !imageOk }">
-        <img v-if="ad.imageUrl && imageOk" :src="ad.imageUrl" alt="" loading="lazy" @error="imageOk = false" />
+      <div class="cover" :class="{ 'cover-empty': !ad.imageUrl || !imageReady }">
+        <img v-if="ad.imageUrl && imageReady" :src="ad.imageUrl" alt="" loading="lazy" @error="imageReady = false" />
         <span v-else>{{ poster.emoji }}</span>
         <span v-if="poster.hasRating && ad.rating" class="rating">⭐ {{ ad.rating }}</span>
       </div>

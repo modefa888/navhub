@@ -182,8 +182,24 @@ export function sitesOf(categoryId) {
 }
 
 // History 路由跳转(pushState 后派发 popstate,让 App 的路由状态同步)
+// state 带 navhub 标记:用于区分「站内跳转进入」与「直接打开/刷新该 URL」
 export function navigate(path) {
-  history.pushState({}, '', path);
+  history.pushState({ navhub: true }, '', path);
+  window.dispatchEvent(new PopStateEvent('popstate'));
+}
+
+// 返回上一页:站内跳转进来的页面退回历史记录;直接打开/刷新的页面无站内上一页,回退到 fallback
+export function goBack(fallback = '/') {
+  if (history.state?.navhub && history.length > 1) {
+    history.back();
+  } else {
+    navigate(fallback);
+  }
+}
+
+// 无效路由兜底:替换当前历史项(而非新增),避免脏 URL 留在后退记录里
+export function replaceRoute(path = '/') {
+  history.replaceState({ navhub: true }, '', path);
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
 

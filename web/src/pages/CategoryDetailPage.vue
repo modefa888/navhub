@@ -1,10 +1,11 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
-import { store, navigate } from '../store.js';
+import { store, navigate, goBack } from '../store.js';
 import { categoryPath } from '../utils/categoryRoute.js';
 import AdZone from '../components/ads/AdZone.vue';
 import AdCard from '../components/ads/AdCard.vue';
 import { isAdVisible } from '../composables/useAdClose.js';
+import { watchAdImages, visibleSlotAds } from '../composables/useSlotAdVisibility.js';
 import { slotOf } from '../utils/adSlot.js';
 import { cardAdOnPage } from '../utils/cardAdScope.js';
 import SiteCard from '../components/sites/SiteCard.vue';
@@ -69,9 +70,14 @@ function goSub(sub) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-// 分类页左右竖幅广告位(仅在后台配置了对应广告时才占位)
-const hasLeftAd = computed(() => store.ads.some((a) => a.position === 'categoryL'));
-const hasRightAd = computed(() => store.ads.some((a) => a.position === 'categoryR'));
+// 分类页左右竖幅广告位:预加载图片,只有真正有可见广告时才预留空列
+// (图片全部加载失败/被关闭且无文字广告时不占位,避免留下 180px 空白列)
+const sideAds = computed(() => store.ads.filter(
+  (a) => a.position === 'categoryL' || a.position === 'categoryR'
+));
+watchAdImages(() => sideAds.value);
+const hasLeftAd = computed(() => visibleSlotAds('categoryL').length > 0);
+const hasRightAd = computed(() => visibleSlotAds('categoryR').length > 0);
 
 // 混入卡片网格的模拟卡片广告(与首页同一批 card/appcard 数据):
 //   网站分类: card 类型 + afterCategory 指向该分类
@@ -106,7 +112,7 @@ const cardItems = computed(() => {
     <aside v-if="hasLeftAd" class="side-ad"><AdZone position="categoryL" keep-on-search /></aside>
     <div class="category-page">
     <div class="nav-row">
-      <button class="back-btn" @click="goHome">
+      <button class="back-btn" @click="goBack">
         <svg class="arrow" viewBox="0 0 24 24" width="16" height="16">
           <path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-width="2.2"
             stroke-linecap="round" stroke-linejoin="round" />

@@ -252,17 +252,61 @@ async function saveCommentSettings() {
 
 // 评论审核:全部 / 待审核 / 已隐藏 三种视图
 const cmFilter = ref('all');
-const cmPendingCount = computed(() => comments.value.filter((c) => c.status === 'pending').length);
-const cmHiddenCount = computed(() => comments.value.filter((c) => c.status === 'hidden').length);
+// 按单个目标(网页/APP/影视/…)查看:值为 `${type}:${id}`,空表示全站
+const cmTarget = ref('');
+const cmQuery = ref('');
+const cmTargetKey = (c) => `${c.targetType}:${c.targetId}`;
+// 有评论的目标清单,按评论数从多到少,方便直接定位某个网页
+const cmTargets = computed(() => {
+  const map = new Map();
+  comments.value.forEach((c) => {
+    const key = cmTargetKey(c);
+    const item = map.get(key) || {
+      value: key,
+      name: c.targetName || '已删除',
+      type: COMMENT_TARGET_LABEL[c.targetType] || c.targetType,
+      count: 0,
+    };
+    item.count++;
+    map.set(key, item);
+  });
+  return [...map.values()]
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-CN'))
+    .map((x) => ({ ...x, label: `${COMMENT_TARGET_ICON[x.type] || '💬'} ${x.type} · ${x.name} (${x.count})` }));
+});
+const COMMENT_TARGET_ICON = {
+  网站: '🌐', APP: '📱', 影视: '🎬', 文章: '📰', 图书: '📚', 自定义页面: '📄',
+};
+const cmTargetOptions = computed(() => [
+  { value: '', label: '🌐 全部网页' },
+  ...cmTargets.value,
+]);
+const cmScoped = computed(() => {
+  const q = cmQuery.value.trim().toLowerCase();
+  return comments.value.filter((c) => {
+    if (cmTarget.value && cmTargetKey(c) !== cmTarget.value) return false;
+    if (!q) return true;
+    return [c.author, c.content, c.targetName, c.email, c.ip, c.replyTo]
+      .some((v) => String(v || '').toLowerCase().includes(q));
+  });
+});
+const cmPendingCount = computed(() => cmScoped.value.filter((c) => c.status === 'pending').length);
+const cmHiddenCount = computed(() => cmScoped.value.filter((c) => c.status === 'hidden').length);
 const cmVisible = computed(() =>
-  cmFilter.value === 'all' ? comments.value : comments.value.filter((c) => c.status === cmFilter.value)
+  cmFilter.value === 'all' ? cmScoped.value : cmScoped.value.filter((c) => c.status === cmFilter.value)
 );
 const cmEmptyText = computed(() => {
   if (!comments.value.length) return '暂无评论';
+  if (cmTarget.value || cmQuery.value.trim()) return '该网页/关键词下没有匹配的评论';
   if (cmFilter.value === 'pending') return '没有待审核的评论';
   if (cmFilter.value === 'hidden') return '没有已隐藏的评论';
   return '暂无评论';
 });
+function focusCmTarget(c) {
+  cmTarget.value = cmTargetKey(c);
+  cmFilter.value = 'all';
+  cmQuery.value = '';
+}
 async function setCommentStatus(c, status, okText) {
   try {
     const updated = await api.setCommentStatus(c._id, status);
@@ -5137,10 +5181,10 @@ defineExpose({ openAddSite });
       <!-- 评论管理 -->
       <div v-if="tab === 'comments'" class="pane">
         <div class="pane-head bar-head">
-          <span class="hint bar-hint">管理全站评论(含回复),可审核、隐藏、删除不当内容</span>
+          <span class="hint bar-hint">按网页筛选评论,可审核、隐藏、删除不当内容</span>
           <div class="cm-filters" role="group" aria-label="评论筛选">
             <button type="button" class="btn" :class="{ primary: cmFilter === 'all' }" @click="cmFilter = 'all'">
-              全部 {{ comments.length }}
+              全部 {{ cmScoped.length }}
             </button>
             <button
               type="button" class="btn" :class="{ primary: cmFilter === 'pending' }"
@@ -5156,6 +5200,17 @@ defineExpose({ openAddSite });
           <button class="btn" @click="openCommentSettings">⚙ 设置</button>
           <button class="btn bar-add" @click="loadComments">↻ 刷新</button>
         </div>
+        <div class="cm-bar">
+          <SelectMenu v-model="cmTarget" class="cm-target-select" :options="cmTargetOptions"
+            placeholder="🌐 全部网页" />
+          <input v-model="cmQuery" class="cm-search" type="search"
+            aria-label="搜索评论" placeholder="搜索内容 / 昵称 / 目标 / IP" />
+          <span v-if="cmTarget" class="cm-target-tag">
+            正在查看:{{ cmTargets.find((t) => t.value === cmTarget)?.name || '已删除' }}
+            <button type="button" title="清除网页筛选" @click="cmTarget = ''">×</button>
+          </span>
+          <span class="hint cm-count">共 {{ cmVisible.length }} 条 / 全站 {{ comments.length }} 条</span>
+        </div>
         <div class="pane-body">
           <div v-if="commentsLoading" class="cm-loading">评论加载中…</div>
           <div v-else-if="!cmVisible.length" class="empty">{{ cmEmptyText }}</div>
@@ -5163,7 +5218,10 @@ defineExpose({ openAddSite });
             <div v-for="c in cmVisible" :key="c._id" class="cm-row" :class="{ 'cm-pending': c.status === 'pending', 'cm-hidden': c.status === 'hidden' }">
               <div class="cm-main">
                 <div class="cm-meta">
-                  <span class="cm-target">{{ COMMENT_TARGET_LABEL[c.targetType] || 'APP' }} · {{ c.targetName }}</span>
+                  <button type="button" class="cm-target" :title="`只看「${c.targetName}」的评论`"
+                    @click="focusCmTarget(c)">
+                    {{ COMMENT_TARGET_LABEL[c.targetType] || 'APP' }} · {{ c.targetName }}
+                  </button>
                   <span class="cm-author">{{ c.author }}</span>
                   <span v-if="c.replyTo" class="cm-reply">回复 @{{ c.replyTo }}</span>
                   <span v-if="c.isAdmin" class="cm-admin">管理员</span>
@@ -9050,6 +9108,25 @@ textarea.input.code {
 }
 
 /* 评论管理 */
+.cm-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.cm-target-select { flex: 0 0 260px; width: 260px; max-width: 100%; }
+.cm-search {
+  flex: 1 1 200px; min-width: 160px; height: 30px; padding: 0 10px;
+  border: 1px solid var(--border); border-radius: 9px;
+  background: var(--panel-solid); color: var(--text); font-size: 12.5px;
+}
+.cm-search:focus { outline: none; border-color: var(--accent); }
+.cm-target-tag {
+  display: inline-flex; align-items: center; gap: 5px; flex: none;
+  font-size: 11.5px; color: var(--accent); background: var(--accent-soft);
+  border: 1px solid var(--accent); border-radius: 999px; padding: 3px 6px 3px 10px;
+  max-width: 240px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.cm-target-tag button {
+  flex: none; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%;
+  background: rgba(255, 255, 255, 0.3); color: inherit; font-size: 13px; line-height: 1; cursor: pointer;
+}
+.cm-count { flex: none; margin-left: auto; font-size: 12px; }
 .cm-filters { display: flex; align-items: center; gap: 6px; flex: none; }
 .cm-filters .btn { font-size: 12.5px; padding: 5px 10px; white-space: nowrap; }
 @media (max-width: 760px) {
@@ -9065,7 +9142,11 @@ textarea.input.code {
 }
 .cm-main { flex: 1; min-width: 0; }
 .cm-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
-.cm-target { color: var(--accent); font-weight: 600; }
+.cm-target {
+  padding: 0; border: 0; background: transparent; cursor: pointer;
+  color: var(--accent); font-weight: 600; font-size: inherit; font-family: inherit;
+}
+.cm-target:hover { text-decoration: underline; }
 .cm-author { color: var(--text); font-weight: 600; }
 .cm-reply, .cm-time { color: var(--text-soft); }
 .cm-admin { padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); }

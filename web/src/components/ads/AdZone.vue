@@ -1,9 +1,10 @@
 <script setup>
-import { reactive, computed } from 'vue';
+import { computed } from 'vue';
 import { store } from '../../store.js';
 import { api } from '../../api.js';
 import AdHtmlBox from './AdHtmlBox.vue';
 import { useAdClose } from '../../composables/useAdClose.js';
+import { watchAdImages, adImageReady, markAdImage, slotAdVisible } from '../../composables/useSlotAdVisibility.js';
 
 const props = defineProps({
   position: { type: String, required: true }, // banner | inline | sidebar | footer | detail
@@ -28,21 +29,19 @@ const list = computed(() => {
   });
 });
 
-// 图片加载失败自动隐藏该条
-const imgBroken = reactive({});
+// 图片广告先预加载:成功后再渲染整条广告,避免刷新时图片还没回来就先露出「广告」角标和空壳
+// 预加载状态与可见性判断由共享模块提供,外层容器(分类页竖幅)据此决定是否预留空列
+watchAdImages(() => list.value);
+const imageReady = adImageReady;
+function onImgLoad(ad) { markAdImage(ad, true); }
+function onImgError(ad) { markAdImage(ad, false); }
 
 // 关闭按钮 / 1 小时失效逻辑由共享模块提供
 const { isClosed, closeAd } = useAdClose(computed(() => props.override));
 
 // 内容为空(如图片加载失败)时不留空壳
-function adVisible(ad) {
-  if (isClosed(ad)) return false;
-  if (ad.type === 'image') return !!ad.imageUrl && !imgBroken[ad._id];
-  if (ad.type === 'text') return !!ad.title;
-  return ad.type === 'html';
-}
 // 全部广告被关闭/内容为空时,整个广告位不渲染,避免留下空白间距
-const visibleList = computed(() => list.value.filter(adVisible));
+const visibleList = computed(() => list.value.filter((ad) => slotAdVisible(ad, isClosed)));
 
 // 点击计数(fire-and-forget,不阻塞跳转)
 function trackClick(ad) {
@@ -68,12 +67,12 @@ function adSizeStyle(ad) {
       >
         <!-- 图片 Banner -->
         <a
-          v-if="ad.type === 'image' && ad.imageUrl && !imgBroken[ad._id]"
+          v-if="ad.type === 'image' && ad.imageUrl && imageReady(ad)"
           class="ad-item ad-img" :href="ad.linkUrl || null"
           target="_blank" rel="noopener sponsored" :title="ad.title || ad.name"
           @click="trackClick(ad)"
         >
-          <img :src="ad.imageUrl" :alt="ad.title || ad.name" loading="lazy" @error="imgBroken[ad._id] = true" />
+          <img :src="ad.imageUrl" :alt="ad.title || ad.name" loading="lazy" @load="onImgLoad(ad)" @error="onImgError(ad)" />
           <span class="ad-tag">广告</span>
         </a>
 

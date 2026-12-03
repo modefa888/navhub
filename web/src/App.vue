@@ -1,7 +1,7 @@
 <script setup>
 // 应用外壳:只负责路由分发、顶栏/移动端分类 chips、加载状态与页脚
 import { ref, computed, watch, nextTick, onMounted } from 'vue';
-import { store, applyTheme, toggleTheme, loadData, navigate } from './store.js';
+import { store, applyTheme, toggleTheme, loadData, navigate, replaceRoute } from './store.js';
 import { api } from './api.js';
 import { jumpToCategory } from './composables/useCategoryJump.js';
 import TopBar from './components/layout/TopBar.vue';
@@ -56,6 +56,15 @@ window.addEventListener('popstate', () => (route.value = location.pathname + loc
 const pathOnly = computed(() => route.value.split('?')[0]);
 // 详情页链接但找不到对应内容:显示友好提示,不再静默回退到首页
 const isDetailRoute = computed(() => /^\/(site|app|media|movie|article|book|category)\//.test(pathOnly.value));
+
+// 分类路由但分类名无效(如脏 URL /category/app/[object PointerEvent]):直接回首页,不展示空分类页
+watch(
+  () => route.value,
+  (r) => {
+    if (/^\/category\//.test(r) && !parseCategoryRoute(r)) replaceRoute('/');
+  },
+  { immediate: true }
+);
 
 // 详情页/设置页切换时由 script 自己控制滚动位置,禁用浏览器自动恢复
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
