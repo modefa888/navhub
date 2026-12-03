@@ -1,7 +1,7 @@
 <script setup>
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue';
-import { store } from '../../store.js';
-import { api } from '../../api.js';
+import { store, showToast } from '../../store.js';
+import { visitSite } from '../../utils/visitSite.js';
 
 // 「本站」= 搜索收藏在本站里的网站;其余项为外部搜索引擎
 const ENGINES = [
@@ -69,8 +69,15 @@ function iconOf(s) {
 
 function openSite(s) {
   panelOpen.value = false;
-  api.click(s._id).catch(() => {});
-  window.open(s.url, '_blank', 'noopener');
+  // 本站结果同样走后端加密地址 + 302,不再直接打开 s.url
+  visitSite(s).then((r) => {
+    if (!r) return showToast('新标签被浏览器拦截,请允许弹出窗口后重试');
+    const inStore = store.sites.find((item) => item._id === s._id);
+    if (inStore) {
+      inStore.clicks = r.clicks;
+      inStore.lastClickedAt = r.lastClickedAt || new Date().toISOString();
+    }
+  }).catch((e) => showToast(e.message || '跳转失败,请重试'));
 }
 
 /* ===== 输入 & 快捷键 ===== */
@@ -297,7 +304,8 @@ onBeforeUnmount(() => {
 .pico img { width: 16px; height: 16px; object-fit: contain; }
 .pico .fb { font-size: 12px; font-weight: 700; color: var(--accent); }
 .ptxt { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
-.ptxt b { font-size: 14px; flex: none; }
+/* 站点名可很长:自身收缩并省略,留出后面域名和分类胶囊的位置 */
+.ptxt b { font-size: 14px; flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ptxt i {
   font-style: normal; font-size: 12px; color: var(--text-soft);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;

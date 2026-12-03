@@ -171,8 +171,10 @@ function adSizeStyle(ad) {
 .ad-text:hover { border-color: var(--accent); transform: translateY(-1px); }
 .ad-ico { font-size: 20px; flex: none; }
 .ad-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+/* 标题/描述都是后台自由文本:单行省略,避免撑高卡片或挤歪箭头 */
+.ad-body b, .ad-body i { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ad-body b { font-size: 14px; }
-.ad-body i { font-style: normal; font-size: 12.5px; color: var(--text-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ad-body i { font-style: normal; font-size: 12.5px; color: var(--text-soft); }
 .ad-go { flex: none; color: var(--text-soft); font-size: 15px; }
 
 /* html 广告:容器不设框,由广告代码自带样式 */

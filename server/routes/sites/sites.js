@@ -12,6 +12,7 @@ import { cacheGet, cacheSet, cacheClear } from '../../utils/cache.js';
 import { CACHE_PREFIX, CATEGORY_CACHE_PREFIX, GLOBAL_CACHE_PREFIX } from '../../utils/cacheKeys.js';
 import { trackWap } from '../../utils/wapTrack.js';
 import { createSectionUtils } from '../../utils/sectionOrder.js';
+import { createVisitToken } from '../../utils/visitToken.js';
 
 const router = Router();
 
@@ -72,6 +73,27 @@ router.get('/fetch-meta', requireAuth, async (req, res) => {
   const { url } = req.query;
   if (!url) return res.status(400).json({ message: '请提供 url 参数' });
   res.json(await fetchSiteMeta(url));
+});
+
+// 签发一次性加密跳转地址(公开):前端点击后拿到 /go/<token>,由该地址经后端 302 到目标站。
+// 点击计数与埋点在这里完成(与旧的 /:id/click 保持一致),/go 只负责校验和跳转。
+router.get('/:id/visit-link', async (req, res) => {
+  const found = await Site.findById(req.params.id).select('enabled');
+  if (!found) return res.status(404).json({ message: '网站不存在' });
+  if (found.enabled === false) return res.status(410).json({ message: '网站已停用' });
+
+  const site = await Site.findByIdAndUpdate(
+    req.params.id,
+    { $inc: { clicks: 1 }, $set: { lastClickedAt: new Date() } },
+    { new: true }
+  );
+  trackWap({ kind: 'site', targetId: site._id, targetName: site.name, action: 'click', ua: req.headers['user-agent'], req });
+  res.json({
+    url: `/go/${createVisitToken(site._id)}`,
+    clicks: site.clicks,
+    likes: site.likes,
+    lastClickedAt: site.lastClickedAt,
+  });
 });
 
 // 记录一次详情页浏览(公开)

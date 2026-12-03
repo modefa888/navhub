@@ -5,6 +5,7 @@ import express from 'express';
 import cors from 'cors';
 
 import apiRoutes from './routes/index.js';
+import visitRoutes from './routes/visit.js';
 import { auditLog } from './middleware/audit.js';
 import { distDir, publicDir, ensureUploadsDir } from './config/paths.js';
 
@@ -26,6 +27,9 @@ if (fs.existsSync(publicDir)) {
 app.use('/api', auditLog);
 app.use('/api', apiRoutes);
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', name: 'NavHub' }));
+
+// 加密跳转中转:必须在 SPA 回退之前,否则 /go/... 会被前端 index.html 接管
+app.use(visitRoutes);
 
 // 生产模式:托管前端构建产物,SPA 回退
 if (fs.existsSync(distDir)) {

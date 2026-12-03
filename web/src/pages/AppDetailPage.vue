@@ -465,7 +465,7 @@ watch(
         <b>❤️ {{ likeCount }}</b>
         <span>获得点赞</span>
       </div>
-      <div v-if="createdAt" class="stat">
+      <div v-if="createdAt" class="stat date-stat">
         <b>📅 {{ createdAt }}</b>
         <span>收录时间</span>
       </div>
@@ -751,7 +751,9 @@ h1 { margin: 0; font-size: 22px; }
   transition: transform 0.15s, border-color 0.15s, background 0.15s;
 }
 .stat:hover { transform: translateY(-2px); border-color: var(--accent-soft); background: var(--panel-solid); }
-.stat b { font-size: 17px; display: flex; align-items: center; gap: 6px; height: 24px; line-height: 24px; }
+.stat b { font-size: 17px; display: flex; align-items: center; gap: 6px; min-height: 24px; line-height: 24px; }
+/* 日期较长且卡片较窄:缩小字号并禁止换行,避免与下方标签重叠 */
+.stat.date-stat b { font-size: 14px; white-space: nowrap; }
 .stat span { font-size: 12px; line-height: 16px; color: var(--text-soft); }
 .stat span em { font-style: normal; color: var(--accent); }
 .stat.heat {

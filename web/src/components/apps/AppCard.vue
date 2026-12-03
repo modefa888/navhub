@@ -103,9 +103,11 @@ function go() {
   display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.sub { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-soft); }
+/* 分类名/版本/体积/热度可能同时出现,允许折行,单个长分类名省略 */
+.sub { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-soft); }
 .cat-tag {
-  font-size: 10.5px; color: var(--accent); background: var(--accent-soft);
+  max-width: 100%; font-size: 10.5px; color: var(--accent); background: var(--accent-soft);
   border-radius: 6px; padding: 2px 6px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 </style>

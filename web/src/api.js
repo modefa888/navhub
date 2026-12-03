@@ -66,6 +66,8 @@ export const api = {
   deleteSite: (id, silent = false) => request(`/api/sites/${id}`, { method: 'DELETE', silent }),
   reorderSites: (items) => request('/api/sites/reorder', { method: 'PUT', body: { items } }),
   click: (id) => request(`/api/sites/${id}/click`, { method: 'POST' }),
+  // 签发一次性加密跳转地址,新标签访问后由后端返回 302 到真实网址
+  visitLink: (id) => request(`/api/sites/${id}/visit-link`),
   view: (id) => request(`/api/sites/${id}/view`, { method: 'POST' }),
   like: (id) => request(`/api/sites/${id}/like`, { method: 'POST' }),
   unlike: (id) => request(`/api/sites/${id}/like`, { method: 'DELETE' }),

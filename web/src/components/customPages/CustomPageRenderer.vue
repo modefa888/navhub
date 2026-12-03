@@ -216,10 +216,11 @@ function hostOf(url) {
   background: var(--card); color: var(--text); transition: border-color 0.15s, transform 0.15s;
 }
 .cp-link:hover { border-color: var(--accent); transform: translateX(2px); }
-.cp-link-label { font-size: 14px; font-weight: 600; }
-.cp-link small { font-size: 12px; color: var(--text-soft); }
-.cp-link-host { margin-left: auto; font-size: 11.5px; color: var(--text-soft); }
-.cp-link-go { color: var(--accent); font-size: 14px; }
+/* 标签/描述/域名都是后台自由文本:各自可收缩并单行省略,不挤占箭头 */
+.cp-link-label { flex: 0 1 auto; min-width: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cp-link small { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--text-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cp-link-host { flex: 0 1 auto; min-width: 0; margin-left: auto; font-size: 11.5px; color: var(--text-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cp-link-go { flex: none; color: var(--accent); font-size: 14px; }
 
 .cp-ad-custom {
   display: flex; gap: 16px; align-items: center; padding: 16px;
@@ -245,7 +246,7 @@ function hostOf(url) {
   border-radius: 12px; overflow: hidden; background: var(--card); color: var(--text); cursor: pointer; text-align: left;
 }
 .cp-image img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; background: var(--bg-soft); }
-.cp-image span { padding: 8px 10px; font-size: 12px; color: var(--text-soft); }
+.cp-image span { padding: 8px 10px; font-size: 12px; color: var(--text-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 @media (max-width: 640px) {
   .custom-page-renderer { padding: 14px 12px 30px; }

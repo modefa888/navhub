@@ -4386,6 +4386,7 @@ const wapByAction = computed(() => wapData.value?.byAction || {});
 const wapByKind = computed(() => wapData.value?.byKind || {});
 const wapTop = computed(() => wapData.value?.topTargets || []);
 const wapTrend = computed(() => wapData.value?.trend || []);
+const wapTrendDetail = computed(() => wapData.value?.trendDetail || {});
 
 // 归一化占比列表(取前若干,补「其他」)
 function wapShares(obj, top = 5) {
@@ -4532,9 +4533,9 @@ function onProvEnter(p, ev) {
   wapTooltip.actions = detail.actions || [];
   moveTooltip(ev);
 }
-function moveTooltip(ev) {
-  // 相对 .wap-map-wrap 定位,跟随鼠标并做边界偏移(防止溢出)
-  const wrap = ev.currentTarget?.closest?.('.wap-map-wrap') || ev.currentTarget;
+// 通用提示框定位:相对指定容器跟随鼠标,右侧/底部溢出时翻转,避免被面板裁切
+function positionTip(state, ev, anchorSel) {
+  const wrap = ev.currentTarget?.closest?.(anchorSel) || ev.currentTarget;
   const wrapRect = wrap.getBoundingClientRect();
   const tip = wrap.querySelector?.('.wap-tooltip');
   const tipW = tip ? tip.offsetWidth : 200;
@@ -4545,13 +4546,43 @@ function moveTooltip(ev) {
   if (x + tipW > wrapRect.width - 4) x = ev.clientX - wrapRect.left - tipW - 16;
   // 底部溢出 -> 翻到鼠标上方
   if (y + tipH > wrapRect.height - 4) y = ev.clientY - wrapRect.top - tipH - 14;
-  if (x < 4) x = 4;
-  if (y < 4) y = 4;
-  wapTooltip.x = x;
-  wapTooltip.y = y;
+  state.x = Math.max(4, x);
+  state.y = Math.max(4, y);
+}
+function moveTooltip(ev) {
+  positionTip(wapTooltip, ev, '.wap-map-wrap');
 }
 function onProvLeave() {
   wapTooltip.show = false;
+}
+
+// 趋势柱悬停提示:复用地图提示框的样式与字段
+const trendTip = reactive({ show: false, x: 0, y: 0, date: '', n: 0, devices: [], oss: [], browsers: [], actions: [] });
+function onTrendEnter(t, ev) {
+  const d = wapTrendDetail.value[t.date] || { n: t.n || 0, devices: [], oss: [], browsers: [], actions: [] };
+  trendTip.show = true;
+  trendTip.date = t.date;
+  trendTip.n = t.n || 0;
+  trendTip.devices = d.devices || [];
+  trendTip.oss = d.oss || [];
+  trendTip.browsers = d.browsers || [];
+  trendTip.actions = d.actions || [];
+  moveTrendTooltip(ev);
+}
+// 趋势提示框用 fixed 定位(视口坐标),避免被滚动面板裁切
+function moveTrendTooltip(ev) {
+  const tip = document.querySelector('.wap-trend-tip');
+  const tipW = tip ? tip.offsetWidth : 200;
+  const tipH = tip ? tip.offsetHeight : 220;
+  let x = ev.clientX + 16;
+  let y = ev.clientY + 14;
+  if (x + tipW > window.innerWidth - 4) x = ev.clientX - tipW - 16;
+  if (y + tipH > window.innerHeight - 4) y = ev.clientY - tipH - 14;
+  trendTip.x = Math.max(4, x);
+  trendTip.y = Math.max(4, y);
+}
+function onTrendLeave() {
+  trendTip.show = false;
 }
 // 省份详情弹窗状态
 const provModal = reactive({ show: false, name: '', short: '', n: 0, devices: [], oss: [], browsers: [], actions: [], level: 0 });
@@ -5945,10 +5976,53 @@ defineExpose({ openAddSite });
               <div class="dash-card" style="grid-column: 1 / -1">
                 <h4 class="dash-title">📈 近 14 天访问趋势</h4>
                 <div v-if="!wapTrend.some((t) => t.n)" class="dash-empty">暂无趋势数据,访问后会逐日累积</div>
-                <div v-else class="wap-trend">
-                  <div v-for="t in wapTrend" :key="t.date" class="wap-trend-col">
-                    <span class="wap-trend-bar" :style="{ height: (t.n / wapTrendMax * 100).toFixed(1) + '%' }" :title="`${t.date} ${t.n} 次`"></span>
-                    <em>{{ t.date.slice(5) }}</em>
+                <div v-else class="wap-trend-wrap">
+                  <!-- 趋势柱悬停提示框(样式复用地图提示) -->
+                  <transition name="waptip">
+                    <div v-if="trendTip.show" class="wap-tooltip wap-trend-tip" :style="{ left: trendTip.x + 'px', top: trendTip.y + 'px' }">
+                      <div class="waptip-head">
+                        <span class="waptip-name">{{ trendTip.date }}</span>
+                        <span class="waptip-count">{{ trendTip.n }} 次</span>
+                      </div>
+                      <template v-if="trendTip.n > 0">
+                        <div v-if="trendTip.devices.length" class="waptip-sec">
+                          <div class="waptip-sec-title">设备</div>
+                          <div class="waptip-bars">
+                            <div v-for="d in trendTip.devices.slice(0, 3)" :key="d.name" class="waptip-row">
+                              <span class="waptip-row-name">{{ d.name }}</span>
+                              <span class="waptip-row-bar"><i :style="{ width: (d.n / trendTip.devices[0].n * 100).toFixed(1) + '%' }"></i></span>
+                              <span class="waptip-row-n">{{ d.n }}</span>
+                            </div>
+                          </div>
+                        </div>
+                        <div v-if="trendTip.oss.length" class="waptip-sec">
+                          <div class="waptip-sec-title">系统</div>
+                          <div class="waptip-tags">
+                            <span v-for="o in trendTip.oss.slice(0, 3)" :key="o.name" class="waptip-tag">{{ o.name }}<em>{{ o.n }}</em></span>
+                          </div>
+                        </div>
+                        <div v-if="trendTip.browsers.length" class="waptip-sec">
+                          <div class="waptip-sec-title">浏览器</div>
+                          <div class="waptip-tags">
+                            <span v-for="b in trendTip.browsers.slice(0, 3)" :key="b.name" class="waptip-tag">{{ b.name }}<em>{{ b.n }}</em></span>
+                          </div>
+                        </div>
+                        <div v-if="trendTip.actions.length" class="waptip-sec">
+                          <div class="waptip-sec-title">行为</div>
+                          <div class="waptip-tags">
+                            <span v-for="a in trendTip.actions.slice(0, 4)" :key="a.name" class="waptip-tag">{{ WAP_ACTION_LABEL[a.name] || a.name }}<em>{{ a.n }}</em></span>
+                          </div>
+                        </div>
+                      </template>
+                      <div v-else class="waptip-empty">暂无访问数据</div>
+                    </div>
+                  </transition>
+                  <div class="wap-trend">
+                    <div v-for="t in wapTrend" :key="t.date" class="wap-trend-col"
+                      @mouseenter="onTrendEnter(t, $event)" @mousemove="moveTrendTooltip" @mouseleave="onTrendLeave">
+                      <span class="wap-trend-bar" :style="{ height: (t.n / wapTrendMax * 100).toFixed(1) + '%' }"></span>
+                      <em>{{ t.date.slice(5) }}</em>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -8260,7 +8334,8 @@ h3 { margin: 0; }
   display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px;
   margin-bottom: 14px;
 }
-.dash-kpis.wap-kpis { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+/* WAP 7 个指标分两行(4+3),避免单个数字过大时撑出窄卡片 */
+.dash-kpis.wap-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .dash-kpi {
   position: relative; display: flex; align-items: center; gap: 10px;
   padding: 13px 14px; border-radius: 14px;
@@ -8278,6 +8353,8 @@ h3 { margin: 0; }
 .dash-kpi-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .dash-kpi-meta b { font-size: 22px; line-height: 1.1; font-weight: 700; color: var(--text); }
 .dash-kpi-meta span { font-size: 11.5px; color: var(--text-soft); }
+/* 数字过长时自动缩放,不撑破卡片(文字广告等大数值场景) */
+.dash-kpi-meta b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dash-kpi-tip {
   position: absolute; left: 0; top: calc(100% + 6px); transform: translateY(-4px);
   width: max-content; max-width: 100%; padding: 6px 8px; border-radius: 8px;
@@ -8364,12 +8441,13 @@ h3 { margin: 0; }
 
 /* ===== WAP 移动端统计 ===== */
 .wap-head-act { flex: none; display: flex; align-items: center; gap: 8px; }
+.wap-trend-wrap { position: relative; }
 .wap-trend {
   display: flex; align-items: flex-end; gap: 6px; height: 160px; padding-top: 6px;
 }
 .wap-trend-col {
   flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
-  height: 100%; gap: 5px; min-width: 0;
+  height: 100%; gap: 5px; min-width: 0; cursor: pointer;
 }
 .wap-trend-bar {
   width: 100%; max-width: 26px; border-radius: 5px 5px 0 0;
@@ -8424,6 +8502,8 @@ h3 { margin: 0; }
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
   font-size: 12px; line-height: 1.5; color: var(--text);
 }
+/* 趋势提示框相对视口定位,不受滚动面板裁切(放在 .wap-tooltip 之后覆盖其 absolute) */
+.wap-tooltip.wap-trend-tip { position: fixed; }
 .wap-tooltip::before {
   content: ''; position: absolute; left: -5px; top: 14px;
   width: 10px; height: 10px; background: var(--panel-solid);
@@ -9305,7 +9385,7 @@ textarea.input.code {
   .dash-card { padding: 12px; border-radius: 12px; }
   .dash-kpis { gap: 8px; }
   .dash-kpi { padding: 10px 10px; }
-  /* WAP 访问统计:5 个指标改 2 列,图标与数字收紧 */
+  /* WAP 访问统计:7 个指标两行(4+3),图标与数字收紧 */
   .dash-kpis.wap-kpis { gap: 8px; }
   .wap-kpis .dash-kpi { gap: 7px; padding: 10px 9px; border-radius: 11px; }
   .wap-kpis .dash-kpi-ico { width: 30px; height: 30px; font-size: 16px; border-radius: 9px; }

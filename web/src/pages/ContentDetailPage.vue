@@ -387,7 +387,7 @@ watch(() => props.item._id, () => {
           <div class="stat"><b>👁 {{ viewCount }}</b><span>浏览</span></div>
           <div class="stat"><b>▶ {{ clickCount }}</b><span>点击</span></div>
           <div class="stat"><b>❤️ {{ likeCount }}</b><span>点赞</span></div>
-          <div class="stat"><b>📅 {{ createdAt || '—' }}</b><span>收录</span></div>
+          <div class="stat date-stat"><b>📅 {{ createdAt || '—' }}</b><span>收录</span></div>
         </div>
 
         <!-- 操作按钮 -->
@@ -520,9 +520,10 @@ watch(() => props.item._id, () => {
   background: var(--bg-soft); color: var(--text); transition: border-color 0.15s, transform 0.15s;
 }
 .link-card:hover { border-color: var(--accent); transform: translateX(2px); }
-.link-label { font-size: 13px; font-weight: 600; }
-.link-host { font-size: 11.5px; color: var(--text-soft); margin-left: auto; }
-.link-go { color: var(--accent); font-size: 14px; }
+/* 链接名/域名可长可短:各自收缩并单行省略,不把箭头挤出卡片 */
+.link-label { flex: 0 1 auto; min-width: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.link-host { flex: 0 1 auto; min-width: 0; font-size: 11.5px; color: var(--text-soft); margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.link-go { flex: none; color: var(--accent); font-size: 14px; }
 
 /* 网盘资源外层卡片；行内卡片样式在 common/NetdiskLinks.vue */
 .netdisk-block {
@@ -551,7 +552,9 @@ watch(() => props.item._id, () => {
   transition: transform 0.15s, border-color 0.15s, background 0.15s;
 }
 .stat:hover { transform: translateY(-2px); border-color: var(--accent-soft); background: var(--panel-solid); }
-.stat b { font-size: 17px; display: flex; align-items: center; gap: 6px; height: 24px; line-height: 24px; }
+.stat b { font-size: 17px; display: flex; align-items: center; gap: 6px; min-height: 24px; line-height: 24px; }
+/* 日期较长且卡片较窄:缩小字号并禁止换行,避免与下方标签重叠 */
+.stat.date-stat b { font-size: 14px; white-space: nowrap; }
 .stat span { font-size: 12px; line-height: 16px; color: var(--text-soft); }
 .stat span em { font-style: normal; color: var(--accent); }
 .stat.heat {

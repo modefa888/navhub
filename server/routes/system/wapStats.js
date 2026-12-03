@@ -34,7 +34,7 @@ router.get('/', requireAuth, async (_req, res) => {
       { $sort: { n: -1 } },
       { $limit: 10 },
     ]),
-    // 近 14 天按天聚合
+    // 近 14 天按天聚合(同时收集设备/系统/浏览器/动作,供趋势柱悬停提示)
     WapStat.aggregate([
       { $match: { at: { $gte: new Date(Date.now() - 14 * 24 * 3600 * 1000) } } },
       {
@@ -43,6 +43,10 @@ router.get('/', requireAuth, async (_req, res) => {
             $dateToString: { format: '%Y-%m-%d', date: '$at' },
           },
           n: { $sum: 1 },
+          devices: { $push: '$device' },
+          oss: { $push: '$os' },
+          browsers: { $push: '$browser' },
+          actions: { $push: '$action' },
         },
       },
       { $sort: { _id: 1 } },
@@ -119,6 +123,19 @@ router.get('/', requireAuth, async (_req, res) => {
     };
   }
 
+  // 每天的详细构成(设备/系统/浏览器/动作),供趋势图悬停提示复用地图提示样式
+  const trendDetail = {};
+  for (const row of daily || []) {
+    const key = (row._id && row._id.trim()) || '未知';
+    trendDetail[key] = {
+      n: row.n || 0,
+      devices: tally(row.devices),
+      oss: tally(row.oss),
+      browsers: tally(row.browsers),
+      actions: tally(row.actions),
+    };
+  }
+
   // 补齐近 14 天为连续日期序列(无数据的天补 0)
   const dailyMap = pick(daily);
   const trend = [];
@@ -148,6 +165,7 @@ router.get('/', requireAuth, async (_req, res) => {
       n: x.n,
     })),
     trend,
+    trendDetail, // 每日访问构成(设备/系统/浏览器/动作),供趋势柱悬停提示
   });
 });
 

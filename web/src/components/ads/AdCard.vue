@@ -240,10 +240,12 @@ function onCardClick(e) {
   display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.ad-kind-app .sub { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-soft); }
+/* 与 APP 卡片一致:分类名+热度同时出现时允许折行,长分类名省略 */
+.ad-kind-app .sub { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-soft); }
 .ad-kind-app .cat-tag {
-  font-size: 10.5px; color: var(--accent); background: var(--accent-soft);
+  max-width: 100%; font-size: 10.5px; color: var(--accent); background: var(--accent-soft);
   border-radius: 6px; padding: 2px 6px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .ad-kind-app .heat { flex: none; }
 

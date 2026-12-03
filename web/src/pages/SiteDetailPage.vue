@@ -5,6 +5,7 @@ import { api } from '../api.js';
 import { isLiked, toggleLikeLocal } from '../store.js';
 import { tagColor } from '../utils/tagcolor.js';
 import { categoryPath } from '../utils/categoryRoute.js';
+import { visitSite } from '../utils/visitSite.js';
 import { DETAIL_SECTIONS, normalizeSections, normalizeHiddenSections } from '../utils/sectionOrder.js';
 import { marked } from 'marked';
 import SiteCard from '../components/sites/SiteCard.vue';
@@ -259,17 +260,24 @@ function goCategory() {
   }, 80);
 }
 
-// 访问网站:新窗口打开 + 记录点击/最近访问
-function visit() {
-  window.open(props.site.url, '_blank', 'noopener');
-  api.click(props.site._id).then((r) => {
+// 访问网站:向后端换取一次性加密地址,新标签访问后由后端 302 到真实网址
+// 点击计数/最近访问由签发接口完成,响应回来后同步页面数字
+async function visit() {
+  try {
+    const r = await visitSite(props.site);
+    if (!r) {
+      showToast('新标签被浏览器拦截,请允许弹出窗口后重试');
+      return;
+    }
     clickCount.value = r.clicks;
     const inStore = store.sites.find((s) => s._id === props.site._id);
     if (inStore) {
       inStore.clicks = r.clicks;
-      inStore.lastClickedAt = new Date().toISOString();
+      inStore.lastClickedAt = r.lastClickedAt || new Date().toISOString();
     }
-  }).catch(() => {});
+  } catch (e) {
+    showToast(e.message || '跳转失败,请重试');
+  }
 }
 
 // 点赞 / 取消点赞(localStorage 去重,同一浏览器只计一次)
@@ -364,7 +372,6 @@ async function copyLink() {
             :style="{ color: tagColor(t), background: `color-mix(in srgb, ${tagColor(t)} 13%, transparent)` }"
             :title="`标签:${t}`"
           >{{ t }}</span>
-          <span class="url" :title="site.url">🔗 {{ hostname }}</span>
         </div>
       </div>
     </div>
@@ -430,7 +437,7 @@ async function copyLink() {
         <b>❤️ {{ likeCount }}</b>
         <span>获得点赞</span>
       </div>
-      <div v-if="createdAt" class="stat">
+      <div v-if="createdAt" class="stat date-stat">
         <b>📅 {{ createdAt }}</b>
         <span>收录时间</span>
       </div>
@@ -542,11 +549,10 @@ async function copyLink() {
 @keyframes ping-blink { 50% { opacity: 0.25; } }
 .desc { margin: 0 0 12px; color: var(--text-soft); font-size: 14px; line-height: 1.6; }
 .meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.tag, .url {
+.tag {
   font-size: 12.5px; padding: 3px 10px; border-radius: 9px;
-  background: var(--bg-soft); color: var(--text-soft);
+  background: var(--accent-soft); color: var(--accent);
 }
-.tag { background: var(--accent-soft); color: var(--accent); }
 .tag-ic { width: 13px; height: 13px; object-fit: contain; vertical-align: -2px; margin-right: 2px; }
 .tag.sub { background: var(--bg-soft); color: var(--accent); border: 1px dashed var(--accent-soft); }
 .site-tag { background: var(--bg-soft); color: var(--text-soft); font-weight: 500; }
@@ -697,7 +703,9 @@ async function copyLink() {
   transition: transform 0.15s, border-color 0.15s, background 0.15s;
 }
 .stat:hover { transform: translateY(-2px); border-color: var(--accent-soft); background: var(--panel-solid); }
-.stat b { font-size: 17px; display: flex; align-items: center; gap: 6px; height: 24px; line-height: 24px; }
+.stat b { font-size: 17px; display: flex; align-items: center; gap: 6px; min-height: 24px; line-height: 24px; }
+/* 日期较长且卡片较窄:缩小字号并禁止换行,避免与下方标签重叠 */
+.stat.date-stat b { font-size: 14px; white-space: nowrap; }
 .stat span { font-size: 12px; line-height: 16px; color: var(--text-soft); }
 .stat span em { font-style: normal; color: var(--accent); }
 .stat.heat {
